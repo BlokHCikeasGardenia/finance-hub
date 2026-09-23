@@ -4,7 +4,8 @@
 // Import all submodules
 import {
     loadTagihanIpl,
-    generateTagihanIplForPeriod
+    generateTagihanIplForPeriod,
+    getExistingTagihanHunianIds
 } from './tagihan_ipl-data.js';
 
 import {
@@ -24,8 +25,28 @@ async function loadTagihanIplInput(periodeId) {
             return;
         }
 
-        // Display the input table
-        displayTagihanIplTable(periodeId, hunianData);
+        // Check which households already have IPL bills for this period (prevent double input)
+        let existingHunianIds = new Set();
+        let existingBillsCount = 0;
+        const existingResult = await getExistingTagihanHunianIds(periodeId);
+        if (existingResult.success) {
+            existingHunianIds = existingResult.hunianIds;
+            existingBillsCount = existingResult.count;
+        } else {
+            // Never fail silently — warn the user that the duplicate check could not run
+            console.error('Gagal memuat tagihan IPL yang sudah ada:', existingResult.message);
+            showToast('Peringatan: gagal memuat data tagihan yang sudah ada pada periode ini. Pengecekan input ganda mungkin tidak akurat.', 'warning');
+        }
+
+        if (existingBillsCount > 0) {
+            showToast(
+                `${existingBillsCount} tagihan IPL sudah terdaftar pada periode ini. Hunian yang sudah punya tagihan dinonaktifkan untuk mencegah input ganda.`,
+                'warning'
+            );
+        }
+
+        // Display the input table (with existing bills marked & disabled)
+        displayTagihanIplTable(periodeId, hunianData, existingHunianIds);
 
     } catch (error) {
         console.error('Error loading IPL billing input:', error);

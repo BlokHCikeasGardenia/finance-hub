@@ -55,6 +55,20 @@ async function generateTagihanIplForPeriod(hunianData, periodeId, options = {}) 
 
         if (!periode) throw new Error('Periode tidak ditemukan');
 
+        // Prevent double billing: fetch hunian IDs that already have a bill for this period
+        const { data: existingBills, error: existingError } = await supabase
+            .from('tagihan_ipl')
+            .select('hunian_id')
+            .eq('periode_id', periodeId);
+
+        if (existingError) {
+            console.error('❌ Error checking existing bills:', existingError);
+        }
+        const existingHunianIds = new Set((existingBills || []).map(b => b.hunian_id).filter(Boolean));
+        if (existingHunianIds.size > 0) {
+            console.log(`   ⚠️ ${existingHunianIds.size} hunian already have bills for this period - they will be skipped`);
+        }
+
         // Use period start date to find appropriate tariffs
         const periodDate = periode.tanggal_awal;
         console.log(`🔍 Generating IPL bills for period ${periode.nama_periode} (${periodDate})`);
@@ -146,6 +160,16 @@ async function generateTagihanIplForPeriod(hunianData, periodeId, options = {}) 
         console.log(`   📊 Tariff summary: ${Object.keys(tariffMap).join(', ')}`);
 
         for (const hunian of hunianData) {
+            // Skip households that already have a bill for this period (prevent double input)
+            if (existingHunianIds.has(hunian.id)) {
+                results.push({
+                    type: 'skipped',
+                    message: `${hunian.nomor_blok_rumah} dilewati: sudah mempunyai tagihan IPL pada periode ini`,
+                    hunian: hunian.nomor_blok_rumah
+                });
+                continue;
+            }
+
             // Determine IPL type based on household conditions
             let iplType = 'IPL'; // Default
 
@@ -478,8 +502,7 @@ async function getTagihanIplForPeriod(periodeId) {
             .select(`
                 *,
                 hunian:hunian_id (nomor_blok_rumah),
-                penghuni:penghuni_id (nama_kepala_keluarga),
-                lorong:lorong_id (nama_lorong)
+                penghuni:penghuni_id (nama_kepala_keluarga)
             `)
             .eq('periode_id', periodeId)
             .order('status', { ascending: true });
@@ -488,8 +511,43 @@ async function getTagihanIplForPeriod(periodeId) {
 
         return { success: true, data: data || [] };
     } catch (error) {
-        console.error('Error getting tagihan IPL for period:', error);
-        return { success: false, message: error.message };
+        // Fallback: if the joined query fails (e.g. missing relation), retry with a minimal select
+        // so the double-input check still works even when relations are unavailable.
+        console.warn('⚠️ getTagihanIplForPeriod: joined query failed, falling back to minimal select:', error.message);
+        try {
+            const { data, error: minimalError } = await supabase
+                .from('tagihan_ipl')
+                .select('id, hunian_id')
+                .eq('periode_id', periodeId);
+
+            if (minimalError) throw minimalError;
+
+            return { success: true, data: data || [], minimal: true };
+        } catch (fallbackError) {
+            console.error('Error getting tagihan IPL for period:', fallbackError);
+            return { success: false, message: fallbackError.message };
+        }
+    }
+}
+
+// Get set of hunian IDs that already have an IPL bill for a period (lightweight, no joins)
+async function getExistingTagihanHunianIds(periodeId) {
+    try {
+        const { data, error } = await supabase
+            .from('tagihan_ipl')
+            .select('hunian_id')
+            .eq('periode_id', periodeId);
+
+        if (error) throw error;
+
+        return {
+            success: true,
+            hunianIds: new Set((data || []).map(b => b.hunian_id).filter(Boolean)),
+            count: (data || []).length
+        };
+    } catch (error) {
+        console.error('Error getting existing tagihan hunian IDs:', error);
+        return { success: false, message: error.message, hunianIds: new Set() };
     }
 }
 
@@ -602,6 +660,7 @@ export {
     allocatePaymentToSpecificTagihanIpl,
     getOutstandingTagihanIplByHunian,
     getTagihanIplForPeriod,
+    getExistingTagihanHunianIds,
     getIplRevenueByCategory,
     confirmDeleteTagihanIpl
 };

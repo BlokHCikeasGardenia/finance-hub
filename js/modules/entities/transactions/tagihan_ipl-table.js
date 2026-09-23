@@ -2,16 +2,19 @@
 // Handles table display for IPL billing input per period
 
 import { showToast, formatCurrency } from '../../utils.js';
-import { generateTagihanIplForPeriod } from './tagihan_ipl-data.js';
+import { generateTagihanIplForPeriod, getExistingTagihanHunianIds } from './tagihan_ipl-data.js';
 
 // Global state
 let currentPeriodeId = null;
 let currentHunianData = [];
+// Set of hunian IDs that already have an IPL bill for the current period
+let existingHunianIds = new Set();
 
 // Display tagihan IPL input form
-function displayTagihanIplTable(periodeId, hunianData) {
+function displayTagihanIplTable(periodeId, hunianData, existingHunianIdSet = new Set()) {
     currentPeriodeId = periodeId;
     currentHunianData = hunianData;
+    existingHunianIds = existingHunianIdSet instanceof Set ? existingHunianIdSet : new Set(existingHunianIdSet || []);
 
     const tableContainer = document.getElementById('tagihan_ipl-content');
 
@@ -31,12 +34,17 @@ function displayTagihanIplTable(periodeId, hunianData) {
 
                 <div class="alert alert-info">
                     <strong>Petunjuk:</strong> Pilih type tagihan untuk setiap rumah. Sistem akan otomatis generate tagihan berdasarkan tarif aktif.
+                    ${existingHunianIds.size > 0 ? `
+                        <br><strong>Catatan:</strong> <span class="badge bg-warning text-dark">Sudah ada tagihan</span>
+                        menandai hunian yang sudah mempunyai tagihan IPL pada periode ini — tagihan tersebut
+                        <strong>tidak bisa diinput ulang</strong> untuk mencegah input ganda.
+                    ` : ''}
                 </div>
 
                 <div class="card">
                     <div class="card-body">
                         <div id="tagihan_ipl-table-container">
-                            ${generateTagihanIplInputTableHtml(hunianData)}
+                            ${generateTagihanIplInputTableHtml(hunianData, existingHunianIds)}
                         </div>
                     </div>
                 </div>
@@ -48,7 +56,7 @@ function displayTagihanIplTable(periodeId, hunianData) {
 }
 
 // Generate table for IPL billing type input
-function generateTagihanIplInputTableHtml(hunianData) {
+function generateTagihanIplInputTableHtml(hunianData, existingHunianIdSet = new Set()) {
     if (!hunianData || hunianData.length === 0) {
         return `
             <div class="text-center py-4">
@@ -72,10 +80,20 @@ function generateTagihanIplInputTableHtml(hunianData) {
                     </tr>
                 </thead>
                 <tbody>
-                    ${hunianData.map((hunian, index) => `
-                        <tr>
+                    ${hunianData.map((hunian, index) => {
+                        const hasExistingBill = existingHunianIdSet.has(hunian.id);
+                        return `
+                        <tr class="${hasExistingBill ? 'table-warning' : ''}">
                             <td>${index + 1}</td>
-                            <td>${hunian.nomor_blok_rumah}</td>
+                            <td>
+                                ${hunian.nomor_blok_rumah}
+                                ${hasExistingBill ? `
+                                    <br>
+                                    <span class="badge bg-warning text-dark" title="Hunian ini sudah mempunyai tagihan IPL pada periode ini">
+                                        Sudah ada tagihan
+                                    </span>
+                                ` : ''}
+                            </td>
                             <td>
                                 <span class="badge ${hunian.status === 'berpenghuni' ? 'bg-success' : 'bg-secondary'}">
                                     ${hunian.status}
@@ -86,26 +104,27 @@ function generateTagihanIplInputTableHtml(hunianData) {
                             <td>
                                 <select class="form-select form-select-sm ipl-type-select"
                                         data-hunian-id="${hunian.id}"
+                                        ${hasExistingBill ? 'disabled title="Hunian sudah punya tagihan pada periode ini"' : ''}
                                         onchange="updateIplTypePreview(this)">
                                     <option value="">Pilih Type</option>
-                                    <option value="IPL" ${getDefaultType(hunian) === 'IPL' ? 'selected' : ''}>
+                                    <option value="IPL" ${!hasExistingBill && getDefaultType(hunian) === 'IPL' ? 'selected' : ''}>
                                         IPL Normal
                                     </option>
-                                    <option value="IPL_RUMAH_KOSONG" ${getDefaultType(hunian) === 'IPL_RUMAH_KOSONG' ? 'selected' : ''}>
+                                    <option value="IPL_RUMAH_KOSONG" ${!hasExistingBill && getDefaultType(hunian) === 'IPL_RUMAH_KOSONG' ? 'selected' : ''}>
                                         IPL Rumah Kosong
                                     </option>
-                                    <option value="DAU" ${getDefaultType(hunian) === 'DAU' ? 'selected' : ''}>
+                                    <option value="DAU" ${!hasExistingBill && getDefaultType(hunian) === 'DAU' ? 'selected' : ''}>
                                         DAU
                                     </option>
                                 </select>
                             </td>
                             <td>
                                 <span class="ipl-preview" data-hunian-id="${hunian.id}">
-                                    ${getPreviewAmount(getDefaultType(hunian))}
+                                    ${hasExistingBill ? '-' : getPreviewAmount(getDefaultType(hunian))}
                                 </span>
                             </td>
                         </tr>
-                    `).join('')}
+                    `;}).join('')}
                 </tbody>
             </table>
         </div>
@@ -116,7 +135,13 @@ function generateTagihanIplInputTableHtml(hunianData) {
                     <div class="card">
                         <div class="card-body">
                             <h6>Summary:</h6>
-                            <p id="ipl-summary">Total rumah: ${hunianData.length}</p>
+                            <p id="ipl-summary">
+                                Total rumah: ${hunianData.length}<br>
+                                ${existingHunianIdSet.size > 0 ? `
+                                    Sudah ada tagihan: ${hunianData.filter(h => existingHunianIdSet.has(h.id)).length} (tidak bisa diinput ulang)<br>
+                                    Bisa diinput: ${hunianData.filter(h => !existingHunianIdSet.has(h.id)).length}
+                                ` : ''}
+                            </p>
                         </div>
                     </div>
                 </div>
@@ -211,8 +236,14 @@ async function generateTagihanIplForCurrentPeriode() {
     const selects = document.querySelectorAll('.ipl-type-select');
 
     selects.forEach(select => {
+        // Skip disabled selects (hunian already has a bill for this period)
+        if (select.disabled) return;
+
         const hunianId = select.getAttribute('data-hunian-id');
         const type = select.value;
+
+        // Extra safety: skip hunian known to already have a bill
+        if (existingHunianIds.has(hunianId)) return;
 
         if (type) {
             // Find hunian data
@@ -227,7 +258,11 @@ async function generateTagihanIplForCurrentPeriode() {
     });
 
     if (billingData.length === 0) {
-        showToast('Pilih type tagihan untuk minimal 1 rumah', 'warning');
+        if (existingHunianIds.size > 0) {
+            showToast('Semua hunian pada periode ini sudah mempunyai tagihan IPL. Tidak ada yang perlu diinput ulang.', 'info');
+        } else {
+            showToast('Pilih type tagihan untuk minimal 1 rumah', 'warning');
+        }
         return;
     }
 
@@ -243,9 +278,15 @@ async function generateTagihanIplForCurrentPeriode() {
         if (result.success) {
             showToast(`Berhasil generate ${result.count} tagihan IPL`, 'success');
 
-            // Refresh the page or show results
+            // Refresh the table so newly generated bills are marked & disabled (prevent double input)
+            const refreshed = await getExistingTagihanHunianIds(currentPeriodeId);
+            if (refreshed.success) {
+                displayTagihanIplTable(currentPeriodeId, currentHunianData, refreshed.hunianIds);
+            } else {
+                console.error('Gagal refresh penanda tagihan yang sudah ada:', refreshed.message);
+            }
+
             setTimeout(() => {
-                // Could redirect to tagihan IPL view or refresh current page
                 showToast('Tagihan IPL berhasil dibuat!', 'success');
             }, 1000);
         } else {

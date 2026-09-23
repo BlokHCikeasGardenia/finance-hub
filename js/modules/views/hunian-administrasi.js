@@ -2,7 +2,7 @@
 // Menampilkan riwayat tagihan IPL dan Air per hunian dalam bentuk card
 
 import { supabase } from '../config.js';
-import { showToast, formatCurrency, debounce } from '../utils.js';
+import { showToast, formatCurrency, debounce, resolveItemsPerPage } from '../utils.js';
 
 // Global state
 let hunianAdministrasiData = [];

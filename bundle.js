@@ -128,7 +128,7 @@
     }
 
     // Custom confirmation dialog - gets DOM elements dynamically
-    function showConfirm$6(message) {
+    function showConfirm$5(message) {
         // Get DOM elements dynamically
         const confirmModal = document.getElementById('confirmModal');
         const confirmMessage = document.getElementById('confirm-message');
@@ -377,6 +377,13 @@
         return allData;
     }
 
+    // Resolve items-per-page from select value, supporting "all"
+    function resolveItemsPerPage(value, fallback = 10) {
+        if (value === 'all') return Infinity;
+        const parsed = parseInt(value, 10);
+        return Number.isNaN(parsed) || parsed <= 0 ? fallback : parsed;
+    }
+
     // Object utilities
     function deepClone(obj) {
         if (obj === null || typeof obj !== 'object') return obj;
@@ -413,7 +420,8 @@
         loadDataInChunks: loadDataInChunks,
         parseFormattedNumber: parseFormattedNumber,
         renderPagination: renderPagination$1,
-        showConfirm: showConfirm$6,
+        resolveItemsPerPage: resolveItemsPerPage,
+        showConfirm: showConfirm$5,
         showToast: showToast$1
     });
 
@@ -729,7 +737,7 @@
     }
 
     // Custom confirmation dialog - gets DOM elements dynamically
-    function showConfirm$5(message) {
+    function showConfirm$4(message) {
         // Get DOM elements dynamically
         const confirmModal = document.getElementById('confirmModal');
         const confirmMessage = document.getElementById('confirm-message');
@@ -1227,7 +1235,7 @@
         closeModal: closeModal$1,
         getCurrentSection: getCurrentSection,
         loadSectionContent: loadSectionContent$1,
-        showConfirm: showConfirm$5,
+        showConfirm: showConfirm$4,
         showModal: showModal$1,
         showMultipleSections: showMultipleSections,
         showSection: showSection
@@ -1439,9 +1447,10 @@
     // Generic pagination helper
     function paginateData$1(data, currentPage, itemsPerPage) {
         const totalItems = data.length;
-        const totalPages = Math.ceil(totalItems / itemsPerPage);
-        const startIndex = (currentPage - 1) * itemsPerPage;
-        const endIndex = Math.min(startIndex + itemsPerPage, totalItems);
+        const effectiveItemsPerPage = itemsPerPage === Infinity ? totalItems : itemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(totalItems / effectiveItemsPerPage));
+        const startIndex = (currentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, totalItems);
         const paginatedData = data.slice(startIndex, endIndex);
 
         return {
@@ -1583,7 +1592,7 @@
 
     // Confirm delete lorong
     async function confirmDeleteLorong(id) {
-        const confirmed = await showConfirm$6('Apakah Anda yakin ingin menghapus lorong ini?');
+        const confirmed = await showConfirm$5('Apakah Anda yakin ingin menghapus lorong ini?');
         if (confirmed) {
             const result = await deleteLorong(id);
             if (result.success) {
@@ -1931,7 +1940,7 @@
     }
 
     async function confirmDeleteKategori(id) {
-        const confirmed = await showConfirm$6('Apakah Anda yakin ingin menghapus kategori ini?');
+        const confirmed = await showConfirm$5('Apakah Anda yakin ingin menghapus kategori ini?');
         if (confirmed) {
             const result = await deleteKategori(id);
             if (result.success) await loadKategori();
@@ -2020,7 +2029,7 @@
 
         if (data.length > 0) {
             data.forEach((item, index) => {
-                const globalIndex = (pagination.currentPage - 1) * pagination.itemsPerPage + index + 1;
+                const globalIndex = pagination.itemsPerPage === Infinity ? index + 1 : (pagination.currentPage - 1) * pagination.itemsPerPage + index + 1;
                 html += `<tr>
                 <td>${globalIndex}</td>
                 ${hunianTableColumns.map(col => {
@@ -2060,7 +2069,8 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', (e) => {
                 const column = e.currentTarget.dataset.column;
-                const currentSort = e.currentTarget.dataset.sort || 'none';
+                const state = getHunianState();
+                const currentSort = state.hunianSortColumn === column ? state.hunianSortDirection : 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => h.dataset.sort = 'none');
@@ -2107,7 +2117,7 @@
 
     // Filter and display hunian data
     function filterAndDisplayHunian() {
-        const state = getHunianState();
+        const state = getHunianState$1();
         let filteredData = [...state.hunianData];
 
         // Apply search filter
@@ -2135,6 +2145,11 @@
             filteredData = filteredData.filter(item => item.penghuni_saat_ini?.pelanggan_air === isPelangganAir);
         }
 
+        // Apply sorting if specified
+        if (state.hunianSortColumn && state.hunianSortDirection !== 'none') {
+            filteredData = applySorting(filteredData, state.hunianSortColumn, state.hunianSortDirection);
+        }
+
         // Update total count display
         document.getElementById('hunian-total-count').textContent = filteredData.length;
 
@@ -2152,7 +2167,7 @@
         // Search input
         const searchInput = document.getElementById('hunian-search');
         if (searchInput) {
-            const state = getHunianState();
+            const state = getHunianState$1();
             searchInput.value = state.hunianSearchTerm;
             searchInput.addEventListener('input', (e) => {
                 setHunianState({ hunianSearchTerm: e.target.value.trim().toLowerCase(), hunianCurrentPage: 1 });
@@ -2163,7 +2178,7 @@
         // Status filter
         const statusFilter = document.getElementById('hunian-filter-status');
         if (statusFilter) {
-            const state = getHunianState();
+            const state = getHunianState$1();
             statusFilter.value = state.hunianStatusFilter;
             statusFilter.addEventListener('change', (e) => {
                 setHunianState({ hunianStatusFilter: e.target.value, hunianCurrentPage: 1 });
@@ -2176,7 +2191,7 @@
 
         const lorongFilter = document.getElementById('hunian-filter-lorong');
         if (lorongFilter) {
-            const state = getHunianState();
+            const state = getHunianState$1();
             lorongFilter.value = state.hunianLorongFilter;
             lorongFilter.addEventListener('change', (e) => {
                 setHunianState({ hunianLorongFilter: e.target.value, hunianCurrentPage: 1 });
@@ -2187,7 +2202,7 @@
         // Air filter
         const airFilter = document.getElementById('hunian-filter-air');
         if (airFilter) {
-            const state = getHunianState();
+            const state = getHunianState$1();
             airFilter.value = state.hunianAirFilter;
             airFilter.addEventListener('change', (e) => {
                 setHunianState({ hunianAirFilter: e.target.value, hunianCurrentPage: 1 });
@@ -2198,10 +2213,10 @@
         // Items per page
         const itemsPerPageSelect = document.getElementById('hunian-items-per-page');
         if (itemsPerPageSelect) {
-            const state = getHunianState();
+            const state = getHunianState$1();
             itemsPerPageSelect.value = state.hunianItemsPerPage;
             itemsPerPageSelect.addEventListener('change', (e) => {
-                setHunianState({ hunianItemsPerPage: parseInt(e.target.value), hunianCurrentPage: 1 });
+                setHunianState({ hunianItemsPerPage: resolveItemsPerPage(e.target.value, 10), hunianCurrentPage: 1 });
                 filterAndDisplayHunian();
             });
         }
@@ -2213,7 +2228,7 @@
             const lorongData = await getLorongData();
             const lorongFilter = document.getElementById('hunian-filter-lorong');
             if (lorongFilter) {
-                const state = getHunianState();
+                const state = getHunianState$1();
                 const optionsHtml = '<option value="">Semua Lorong</option>' +
                     lorongData.map(item => `<option value="${item.value}" ${item.value === state.hunianLorongFilter ? 'selected' : ''}>${item.text}</option>`).join('');
                 lorongFilter.innerHTML = optionsHtml;
@@ -2226,6 +2241,12 @@
     // Reset filters - UI update function
     function resetHunianFilters$1() {
         resetHunianFilters();
+
+        // Reset sort state
+        setHunianState({
+            hunianSortColumn: '',
+            hunianSortDirection: 'none'
+        });
 
         // Reset UI elements
         const searchInput = document.getElementById('hunian-search');
@@ -2242,13 +2263,13 @@
     }
 
     // Sorting functionality
-    function applyHunianSorting$1(columnKey, direction) {
+    function applyHunianSorting(columnKey, direction) {
         if (direction === 'none') {
             filterAndDisplayHunian();
             return;
         }
 
-        const state = getHunianState();
+        const state = getHunianState$1();
         let filteredData = [...state.hunianData];
 
         // Apply current filters first
@@ -2303,6 +2324,8 @@
     let hunianStatusFilter = '';
     let hunianLorongFilter = '';
     let hunianAirFilter = '';
+    let hunianSortColumn = '';
+    let hunianSortDirection = 'none';
 
     // Load hunian data
     async function loadHunian(refreshUI = true) {
@@ -2368,7 +2391,7 @@
 
     // Confirm delete hunian
     async function confirmDeleteHunian(id) {
-        const confirmed = await showConfirm$6('Apakah Anda yakin ingin menghapus hunian ini?');
+        const confirmed = await showConfirm$5('Apakah Anda yakin ingin menghapus hunian ini?');
         if (confirmed) {
             const result = await deleteHunian(id);
             if (result.success) {
@@ -2413,7 +2436,7 @@
         }
     }
 
-    function getHunianState() {
+    function getHunianState$1() {
         return {
             hunianData,
             hunianCurrentPage,
@@ -2421,7 +2444,9 @@
             hunianSearchTerm,
             hunianStatusFilter,
             hunianLorongFilter,
-            hunianAirFilter
+            hunianAirFilter,
+            hunianSortColumn,
+            hunianSortDirection
         };
     }
 
@@ -2433,6 +2458,8 @@
         hunianStatusFilter = state.hunianStatusFilter !== undefined ? state.hunianStatusFilter : hunianStatusFilter;
         hunianLorongFilter = state.hunianLorongFilter !== undefined ? state.hunianLorongFilter : hunianLorongFilter;
         hunianAirFilter = state.hunianAirFilter !== undefined ? state.hunianAirFilter : hunianAirFilter;
+        hunianSortColumn = state.hunianSortColumn !== undefined ? state.hunianSortColumn : hunianSortColumn;
+        hunianSortDirection = state.hunianSortDirection !== undefined ? state.hunianSortDirection : hunianSortDirection;
     }
 
     function resetHunianFilters() {
@@ -2677,11 +2704,11 @@
     // Backward compatibility for global functions
     window.editHunian = showEditHunianForm;
     window.confirmDeleteHunian = confirmDeleteHunian;
-    window.applyHunianSorting = applyHunianSorting$1;
+    window.applyHunianSorting = applyHunianSorting;
 
     var hunian = /*#__PURE__*/Object.freeze({
         __proto__: null,
-        applyHunianSorting: applyHunianSorting$1,
+        applyHunianSorting: applyHunianSorting,
         changeHunianPage: changeHunianPage,
         confirmDeleteHunian: confirmDeleteHunian,
         initializeHunianSearchAndFilter: initializeHunianSearchAndFilter,
@@ -2852,9 +2879,10 @@
     // Render penghuni table with pagination
     function renderPenghuniTable(data) {
         const state = getPenghuniState();
-        const totalPages = Math.ceil(data.length / state.penghuniItemsPerPage);
-        const startIndex = (state.penghuniCurrentPage - 1) * state.penghuniItemsPerPage;
-        const endIndex = startIndex + state.penghuniItemsPerPage;
+        const effectiveItemsPerPage = state.penghuniItemsPerPage === Infinity ? data.length : state.penghuniItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
+        const startIndex = (state.penghuniCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         const tableHtml = `
@@ -2873,7 +2901,7 @@
                 <tbody>
                     ${paginatedData.map((item, index) => `
                         <tr>
-                            <td>${startIndex + index + 1}</td>
+                            <td>${state.penghuniItemsPerPage === Infinity ? index + 1 : startIndex + index + 1}</td>
                             <td>${item.nama_kepala_keluarga}</td>
                             <td>${item.agama || '-'}</td>
                             <td>${item.status || '-'}</td>
@@ -2950,7 +2978,8 @@
     // Change page
     function changePenghuniPage(page) {
         const state = getPenghuniState();
-        const totalPages = Math.ceil(state.penghuniData.length / state.penghuniItemsPerPage);
+        const effectiveItemsPerPage = state.penghuniItemsPerPage === Infinity ? state.penghuniData.length : state.penghuniItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(state.penghuniData.length / effectiveItemsPerPage));
 
         if (page < 1 || page > totalPages) return;
 
@@ -2992,7 +3021,7 @@
         // Items per page functionality
         if (itemsPerPageSelect) {
             itemsPerPageSelect.addEventListener('change', (e) => {
-                updatePenghuniItemsPerPage(parseInt(e.target.value));
+                updatePenghuniItemsPerPage(resolveItemsPerPage(e.target.value, 10));
             });
         }
     }
@@ -4951,8 +4980,8 @@
     let pemasukanFilterAccount = '';
     let pemasukanFilterDateFrom = '';
     let pemasukanFilterDateTo = '';
-    let pemasukanSortColumn = '';
-    let pemasukanSortDirection = 'none'; // 'asc', 'desc', 'none'
+    let pemasukanSortColumn$1 = '';
+    let pemasukanSortDirection$1 = 'none'; // 'asc', 'desc', 'none'
     let pemasukanFilteredCount = 0;
 
     // Categories loaded from kategori_saldo table
@@ -5084,14 +5113,15 @@
             periode:periode_id (nama_periode)
         `;
 
-            const { success, data } = await readRecords('pemasukan', {
+            const allData = await loadDataInChunks('pemasukan', {
                 select: selectQuery,
-                orderBy: 'tanggal DESC'
+                orderBy: 'tanggal',
+                ascending: false
             });
 
-            if (!success) throw new Error('Failed to load pemasukan data');
+            if (!allData) throw new Error('Failed to load pemasukan data');
 
-            pemasukanData = data || [];
+            pemasukanData = allData;
             pemasukanFilteredCount = pemasukanData.length;
 
             if (refreshUI) {
@@ -5219,8 +5249,8 @@
             pemasukanFilterAccount,
             pemasukanFilterDateFrom,
             pemasukanFilterDateTo,
-            pemasukanSortColumn,
-            pemasukanSortDirection,
+            pemasukanSortColumn: pemasukanSortColumn$1,
+            pemasukanSortDirection: pemasukanSortDirection$1,
             pemasukanFilteredCount
         };
     }
@@ -5235,8 +5265,8 @@
         pemasukanFilterDateFrom = state.pemasukanFilterDateFrom !== undefined ? state.pemasukanFilterDateFrom : pemasukanFilterDateFrom;
         pemasukanFilterDateTo = state.pemasukanFilterDateTo !== undefined ? state.pemasukanFilterDateTo : pemasukanFilterDateTo;
         // Persist sort state when provided
-        pemasukanSortColumn = state.pemasukanSortColumn !== undefined ? state.pemasukanSortColumn : pemasukanSortColumn;
-        pemasukanSortDirection = state.pemasukanSortDirection !== undefined ? state.pemasukanSortDirection : pemasukanSortDirection;
+        pemasukanSortColumn$1 = state.pemasukanSortColumn !== undefined ? state.pemasukanSortColumn : pemasukanSortColumn$1;
+        pemasukanSortDirection$1 = state.pemasukanSortDirection !== undefined ? state.pemasukanSortDirection : pemasukanSortDirection$1;
         pemasukanFilteredCount = state.pemasukanFilteredCount !== undefined ? state.pemasukanFilteredCount : pemasukanFilteredCount;
     }
 
@@ -5378,6 +5408,8 @@
             const formHtml = createPemasukanFormHtml(pemasukan);
             showModal$1('Edit Pemasukan', formHtml);
 
+            isPopulating$1 = true; // Set populating flag to prevent auto-fill loops
+
             setTimeout(() => {
                 initializePemasukanFormSelects();
                 populatePemasukanFormValues(pemasukan);
@@ -5387,6 +5419,11 @@
                 if (typeof window.initializePemasukanSearchAndFilter === 'function') {
                     window.initializePemasukanSearchAndFilter();
                 }
+
+                // Reset isPopulating flag after values settle (populate has 500ms delay)
+                setTimeout(() => {
+                    isPopulating$1 = false;
+                }, 1000);
             }, 100);
 
         } catch (error) {
@@ -5487,6 +5524,7 @@
     // Initialize searchable selects in form with advanced features
     let penghuniSearchable$3, hunianSearchable$3, kategoriSearchable$1, rekeningSearchable$1;
     let periodeMultiSelect; // For multiple periode selection
+    let isPopulating$1 = false;
 
     async function initializePemasukanFormSelects() {
         try {
@@ -6144,6 +6182,7 @@
 
         // Auto-fill penghuni when hunian is selected
         hunianSearchable$3.selectElement.addEventListener('change', async function() {
+            if (isPopulating$1) return; // Skip during form populating to avoid loop
             const hunianId = hunianSearchable$3.getValue();
             if (!hunianId) return;
 
@@ -6152,7 +6191,7 @@
                 // Find the option in penghuni dropdown and select it
                 const options = penghuniSearchable$3.data;
                 const optionToSelect = options.find(opt => opt.value === penghuni.id.toString());
-                if (optionToSelect) {
+                if (optionToSelect && penghuniSearchable$3.getValue() !== optionToSelect.value) {
                     penghuniSearchable$3.setValue(optionToSelect.value);
                 }
             }
@@ -6160,6 +6199,7 @@
 
         // Auto-fill hunian when penghuni is selected
         penghuniSearchable$3.selectElement.addEventListener('change', async function() {
+            if (isPopulating$1) return; // Skip during form populating to avoid loop
             const penghuniId = penghuniSearchable$3.getValue();
             if (!penghuniId) return;
 
@@ -6168,7 +6208,7 @@
                 // Find the option in hunian dropdown and select it
                 const options = hunianSearchable$3.data;
                 const optionToSelect = options.find(opt => opt.value === hunian.id.toString());
-                if (optionToSelect) {
+                if (optionToSelect && hunianSearchable$3.getValue() !== optionToSelect.value) {
                     hunianSearchable$3.setValue(optionToSelect.value);
                 }
             }
@@ -6301,7 +6341,7 @@
             const state = getPemasukanState();
             itemsPerPageSelect.value = state.pemasukanItemsPerPage;
             itemsPerPageSelect.addEventListener('change', (e) => {
-                setPemasukanState({ pemasukanItemsPerPage: parseInt(e.target.value), pemasukanCurrentPage: 1 });
+                setPemasukanState({ pemasukanItemsPerPage: resolveItemsPerPage(e.target.value, 10), pemasukanCurrentPage: 1 });
                 filterAndDisplayPemasukan();
             });
         }
@@ -6616,7 +6656,8 @@
     async function displayPemasukanTable(data) {
         const state = getPemasukanState();
         // Calculate pagination info
-        const totalPages = Math.ceil(data.length / state.pemasukanItemsPerPage);
+        const effectiveItemsPerPage = state.pemasukanItemsPerPage === Infinity ? data.length : state.pemasukanItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
 
         // Handle case where current page is beyond available pages (e.g., after filtering)
         let currentPage = state.pemasukanCurrentPage;
@@ -6627,8 +6668,8 @@
             currentPage = 1;
         }
 
-        const startIndex = (currentPage - 1) * state.pemasukanItemsPerPage;
-        const endIndex = startIndex + state.pemasukanItemsPerPage;
+        const startIndex = (currentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         // Pre-load periode data for current page items
@@ -6671,7 +6712,7 @@
 
         if (data.length > 0) {
             data.forEach((item, index) => {
-                const globalIndex = (pagination.currentPage - 1) * pagination.itemsPerPage + index + 1;
+                const globalIndex = pagination.itemsPerPage === Infinity ? index + 1 : (pagination.currentPage - 1) * pagination.itemsPerPage + index + 1;
 
                 html += `<tr>
                 <td>${globalIndex}</td>
@@ -6696,7 +6737,7 @@
         html += `</tbody></table>`;
 
         // Add pagination controls
-        const paginationHtml = renderPemasukanPagination(pagination.currentPage, pagination.totalPages, pagination.totalItems);
+        const paginationHtml = renderPemasukanPagination(pagination.currentPage, pagination.totalPages, pagination.totalItems, pagination.itemsPerPage);
         html += paginationHtml;
 
         return html;
@@ -6782,7 +6823,7 @@
     }
 
     // Render pagination for pemasukan table
-    function renderPemasukanPagination(currentPage, totalPages, totalItems) {
+    function renderPemasukanPagination(currentPage, totalPages, totalItems, itemsPerPage) {
         if (totalPages <= 1) return '';
 
         let paginationHtml = '<nav><ul class="pagination pagination-sm mb-0 justify-content-center mt-3">';
@@ -6824,8 +6865,9 @@
         paginationHtml += '</ul>';
 
         // Add info text
-        const startItem = (currentPage - 1) * 10 + 1;
-        const endItem = Math.min(currentPage * 10, totalItems);
+        const effectiveItemsPerPage = itemsPerPage === Infinity ? totalItems : itemsPerPage;
+        const startItem = (currentPage - 1) * effectiveItemsPerPage + 1;
+        const endItem = Math.min(currentPage * effectiveItemsPerPage, totalItems);
         paginationHtml += `<div class="text-muted text-center mt-2">Menampilkan ${startItem}-${endItem} dari ${totalItems} data</div>`;
 
         paginationHtml += '</nav>';
@@ -6871,7 +6913,8 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', () => {
                 const column = header.dataset.column;
-                const currentSort = header.dataset.sort || 'none';
+                const state = getPemasukanState();
+                const currentSort = state.pemasukanSortColumn === column ? state.pemasukanSortDirection : 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => {
@@ -7305,17 +7348,17 @@
 
             const rekeningIds = rekeningData.map(r => r.id);
 
-            // Fetch all data in parallel using batch queries (WHERE IN clause)
+            // Fetch all data in parallel using chunked loading to bypass 1000-record limit
             const [
-                { data: pemasukanData },
-                { data: pengeluaranData },
-                { data: transferMasukData },
-                { data: transferKeluarData }
+                pemasukanData,
+                pengeluaranData,
+                transferMasukData,
+                transferKeluarData
             ] = await Promise.all([
-                supabase$1.from('pemasukan').select('rekening_id, nominal').in('rekening_id', rekeningIds),
-                supabase$1.from('pengeluaran').select('rekening_id, nominal').in('rekening_id', rekeningIds),
-                supabase$1.from('pemindahbukuan').select('rekening_ke_id, nominal').in('rekening_ke_id', rekeningIds),
-                supabase$1.from('pemindahbukuan').select('rekening_dari_id, nominal').in('rekening_dari_id', rekeningIds)
+                loadDataInChunks('pemasukan', { select: 'rekening_id, nominal', orderBy: 'id', filters: { rekening_id: rekeningIds } }),
+                loadDataInChunks('pengeluaran', { select: 'rekening_id, nominal', orderBy: 'id', filters: { rekening_id: rekeningIds } }),
+                loadDataInChunks('pemindahbukuan', { select: 'rekening_ke_id, nominal', orderBy: 'id', filters: { rekening_ke_id: rekeningIds } }),
+                loadDataInChunks('pemindahbukuan', { select: 'rekening_dari_id, nominal', orderBy: 'id', filters: { rekening_dari_id: rekeningIds } })
             ]);
 
             // Group data by rekening_id for efficient lookup
@@ -7388,13 +7431,13 @@
 
             const kategoriIds = kategoriData.map(k => k.id);
 
-            // Fetch all data in parallel using batch queries (WHERE IN clause)
+            // Fetch all data in parallel using chunked loading to bypass 1000-record limit
             const [
-                { data: pemasukanData },
-                { data: pengeluaranData }
+                pemasukanData,
+                pengeluaranData
             ] = await Promise.all([
-                supabase$1.from('pemasukan').select('kategori_id, nominal').in('kategori_id', kategoriIds),
-                supabase$1.from('pengeluaran').select('kategori_id, nominal').in('kategori_id', kategoriIds)
+                loadDataInChunks('pemasukan', { select: 'kategori_id, nominal', orderBy: 'id', filters: { kategori_id: kategoriIds } }),
+                loadDataInChunks('pengeluaran', { select: 'kategori_id, nominal', orderBy: 'id', filters: { kategori_id: kategoriIds } })
             ]);
 
             // Group data by kategori_id for efficient lookup
@@ -7451,19 +7494,19 @@
 
             const rekeningIds = rekeningData.map(r => r.id);
 
-            // Fetch all data in parallel using batch queries (WHERE IN clause)
+            // Fetch all data in parallel using chunked loading to bypass 1000-record limit
             const [
-                { data: pemasukanData },
-                { data: pengeluaranData },
-                { data: transferMasukData },
-                { data: transferKeluarData },
-                { data: danaTitipanData }
+                pemasukanData,
+                pengeluaranData,
+                transferMasukData,
+                transferKeluarData,
+                danaTitipanData
             ] = await Promise.all([
-                supabase$1.from('pemasukan').select('rekening_id, nominal').in('rekening_id', rekeningIds),
-                supabase$1.from('pengeluaran').select('rekening_id, nominal').in('rekening_id', rekeningIds),
-                supabase$1.from('pemindahbukuan').select('rekening_ke_id, nominal').in('rekening_ke_id', rekeningIds),
-                supabase$1.from('pemindahbukuan').select('rekening_dari_id, nominal').in('rekening_dari_id', rekeningIds),
-                supabase$1.from('dana_titipan').select('rekening_id, nominal').in('rekening_id', rekeningIds)
+                loadDataInChunks('pemasukan', { select: 'rekening_id, nominal', orderBy: 'id', filters: { rekening_id: rekeningIds } }),
+                loadDataInChunks('pengeluaran', { select: 'rekening_id, nominal', orderBy: 'id', filters: { rekening_id: rekeningIds } }),
+                loadDataInChunks('pemindahbukuan', { select: 'rekening_ke_id, nominal', orderBy: 'id', filters: { rekening_ke_id: rekeningIds } }),
+                loadDataInChunks('pemindahbukuan', { select: 'rekening_dari_id, nominal', orderBy: 'id', filters: { rekening_dari_id: rekeningIds } }),
+                loadDataInChunks('dana_titipan', { select: 'rekening_id, nominal', orderBy: 'id', filters: { rekening_id: rekeningIds } })
             ]);
 
             // Group data by rekening_id for efficient lookup
@@ -8473,8 +8516,8 @@
 
     async function confirmDeleteTarifAir(id) {
         // This will be implemented in the form module with UI confirmation
-        if (typeof showConfirm$4 === 'function') {
-            const confirmed = await showConfirm$4('Apakah Anda yakin ingin menghapus tarif air ini?');
+        if (typeof showConfirm$3 === 'function') {
+            const confirmed = await showConfirm$3('Apakah Anda yakin ingin menghapus tarif air ini?');
             if (confirmed) {
                 const result = await deleteTarifAir(id);
                 if (result.success) {
@@ -8508,16 +8551,16 @@
 
     // Import UI-related functions dynamically
     let displayTarifAirTable$1;
-    let showConfirm$4;
+    let showConfirm$3;
 
     Promise.resolve().then(function () { return tarif_airTable; }).then(tableModule => {
         displayTarifAirTable$1 = tableModule.displayTarifAirTable;
     }).catch(console.error);
 
     Promise.resolve().then(function () { return utils; }).then(utils => {
-        showConfirm$4 = utils.showConfirm;
+        showConfirm$3 = utils.showConfirm;
     }).catch(() => {
-        showConfirm$4 = () => Promise.resolve(true);
+        showConfirm$3 = () => Promise.resolve(true);
     });
 
     // Tarif Air form module
@@ -8892,8 +8935,8 @@
 
     async function confirmDeleteTarifIpl(id) {
         // This will be implemented in the form module with UI confirmation
-        if (typeof showConfirm$3 === 'function') {
-            const confirmed = await showConfirm$3('Apakah Anda yakin ingin menghapus tarif IPL ini?');
+        if (typeof showConfirm$2 === 'function') {
+            const confirmed = await showConfirm$2('Apakah Anda yakin ingin menghapus tarif IPL ini?');
             if (confirmed) {
                 const result = await deleteTarifIpl(id);
                 if (result.success) {
@@ -8905,16 +8948,16 @@
 
     // Import UI-related functions dynamically
     let displayTarifIplTable$1;
-    let showConfirm$3;
+    let showConfirm$2;
 
     Promise.resolve().then(function () { return tarif_iplTable; }).then(tableModule => {
         displayTarifIplTable$1 = tableModule.displayTarifIplTable;
     }).catch(console.error);
 
     Promise.resolve().then(function () { return utils; }).then(utils => {
-        showConfirm$3 = utils.showConfirm;
+        showConfirm$2 = utils.showConfirm;
     }).catch(() => {
-        showConfirm$3 = () => Promise.resolve(true);
+        showConfirm$2 = () => Promise.resolve(true);
     });
 
     // Tarif IPL form module
@@ -9268,6 +9311,8 @@
     let pengeluaranFilterAccount = '';
     let pengeluaranFilterDateFrom = '';
     let pengeluaranFilterDateTo = '';
+    let pengeluaranSortColumn = '';
+    let pengeluaranSortDirection = 'none';
 
     // Categories and subcategories loaded from database
     let pengeluaranCategories = [];
@@ -9368,14 +9413,15 @@
             rekening:rekening_id (jenis_rekening)
         `;
 
-            const { success, data } = await readRecords('pengeluaran', {
+            const allData = await loadDataInChunks('pengeluaran', {
                 select: selectQuery,
-                orderBy: 'tanggal DESC'
+                orderBy: 'tanggal',
+                ascending: false
             });
 
-            if (!success) throw new Error('Failed to load pengeluaran data');
+            if (!allData) throw new Error('Failed to load pengeluaran data');
 
-            pengeluaranData = data || [];
+            pengeluaranData = allData;
 
             if (refreshUI) {
                 // This will be imported and called from the table module
@@ -9452,7 +9498,9 @@
             pengeluaranFilterSubcategory,
             pengeluaranFilterAccount,
             pengeluaranFilterDateFrom,
-            pengeluaranFilterDateTo
+            pengeluaranFilterDateTo,
+            pengeluaranSortColumn,
+            pengeluaranSortDirection
         };
     }
 
@@ -9466,6 +9514,8 @@
         pengeluaranFilterAccount = state.pengeluaranFilterAccount !== undefined ? state.pengeluaranFilterAccount : pengeluaranFilterAccount;
         pengeluaranFilterDateFrom = state.pengeluaranFilterDateFrom !== undefined ? state.pengeluaranFilterDateFrom : pengeluaranFilterDateFrom;
         pengeluaranFilterDateTo = state.pengeluaranFilterDateTo !== undefined ? state.pengeluaranFilterDateTo : pengeluaranFilterDateTo;
+        pengeluaranSortColumn = state.pengeluaranSortColumn !== undefined ? state.pengeluaranSortColumn : pengeluaranSortColumn;
+        pengeluaranSortDirection = state.pengeluaranSortDirection !== undefined ? state.pengeluaranSortDirection : pengeluaranSortDirection;
     }
 
     // Import UI-related functions dynamically
@@ -9874,7 +9924,7 @@
     }
 
     async function confirmDeletePengeluaran(id) {
-        const confirmed = await showConfirm$6('Apakah Anda yakin ingin menghapus transaksi pengeluaran ini?');
+        const confirmed = await showConfirm$5('Apakah Anda yakin ingin menghapus transaksi pengeluaran ini?');
         if (confirmed) {
             // This will be imported from the data module
             if (typeof deletePengeluaran === 'function') {
@@ -9986,11 +10036,12 @@
     // Display pengeluaran table with pagination
     function displayPengeluaranTable(data) {
         const state = getPengeluaranState();
-        const startIndex = (state.pengeluaranCurrentPage - 1) * state.pengeluaranItemsPerPage;
-        const endIndex = startIndex + state.pengeluaranItemsPerPage;
+        const effectiveItemsPerPage = state.pengeluaranItemsPerPage === Infinity ? data.length : state.pengeluaranItemsPerPage;
+        const startIndex = (state.pengeluaranCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
-        const totalPages = Math.ceil(data.length / state.pengeluaranItemsPerPage);
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
 
         const tableHtml = createPengeluaranTableHtml(paginatedData);
         const paginationHtml = renderPagination$1('pengeluaran', state.pengeluaranCurrentPage, totalPages);
@@ -10028,7 +10079,7 @@
                 const state = getPengeluaranState();
                 let displayIndex = index + 1;
                 if (state && state.pengeluaranCurrentPage) {
-                    displayIndex = (state.pengeluaranCurrentPage - 1) * state.pengeluaranItemsPerPage + index + 1;
+                    displayIndex = state.pengeluaranItemsPerPage === Infinity ? index + 1 : (state.pengeluaranCurrentPage - 1) * state.pengeluaranItemsPerPage + index + 1;
                 }
 
                 html += `<tr>
@@ -10084,7 +10135,9 @@
 
                 // Update sort state
                 setPengeluaranState({
-                    });
+                    pengeluaranSortColumn: newDirection !== 'none' ? column : '',
+                    pengeluaranSortDirection: newDirection
+                });
 
                 // Update UI indicators
                 updateSortIndicators(column, newDirection);
@@ -10232,7 +10285,7 @@
             const state = getPengeluaranState();
             itemsPerPageSelect.value = state.pengeluaranItemsPerPage;
             itemsPerPageSelect.addEventListener('change', (e) => {
-                setPengeluaranState({ pengeluaranItemsPerPage: parseInt(e.target.value), pengeluaranCurrentPage: 1 });
+                setPengeluaranState({ pengeluaranItemsPerPage: resolveItemsPerPage(e.target.value, 10), pengeluaranCurrentPage: 1 });
                 filterAndDisplayPengeluaranWrapper();
             });
         }
@@ -10278,7 +10331,9 @@
             pengeluaranFilterSubcategory: '',
             pengeluaranFilterAccount: '',
             pengeluaranFilterDateFrom: '',
-            pengeluaranFilterDateTo: ''
+            pengeluaranFilterDateTo: '',
+            pengeluaranSortColumn: '',
+            pengeluaranSortDirection: 'none'
         });
 
         // Reset UI elements
@@ -10343,7 +10398,9 @@
 
         // Update sort state
         setPengeluaranState({
-            });
+            pengeluaranSortColumn: column,
+            pengeluaranSortDirection: direction
+        });
 
         // Update total count display
         const totalNominal = filteredData.reduce((sum, item) => sum + (item.nominal || 0), 0);
@@ -10438,6 +10495,8 @@
     let danaTitipanFilterAccount = '';
     let danaTitipanFilterDateFrom = '';
     let danaTitipanFilterDateTo = '';
+    let danaTitipanSortColumn = '';
+    let danaTitipanSortDirection = 'none';
 
     // Categories loaded from kategori_saldo table
     let danaTitipanCategories = [];
@@ -10514,14 +10573,15 @@
             periode:periode_id (nama_periode)
         `;
 
-            const { success, data } = await readRecords('dana_titipan', {
+            const allData = await loadDataInChunks('dana_titipan', {
                 select: selectQuery,
-                orderBy: 'tanggal DESC'
+                orderBy: 'tanggal',
+                ascending: false
             });
 
-            if (!success) throw new Error('Failed to load dana_titipan data');
+            if (!allData) throw new Error('Failed to load dana_titipan data');
 
-            danaTitipanData = data || [];
+            danaTitipanData = allData;
 
             return { success: true, data: danaTitipanData };
         } catch (error) {
@@ -10550,19 +10610,6 @@
 
     async function deleteDanaTitipan(id) {
         return await deleteRecord('dana_titipan', id, 'Dana Titipan');
-    }
-
-    async function confirmDeleteDanaTitipan(id) {
-        // This will be implemented in the form module with UI confirmation
-        if (typeof showConfirm$2 === 'function') {
-            const confirmed = await showConfirm$2('Apakah Anda yakin ingin menghapus dana titipan ini?');
-            if (confirmed) {
-                const result = await deleteDanaTitipan(id);
-                if (result.success) {
-                    await loadDanaTitipan();
-                }
-            }
-        }
     }
 
     // Data utilities for form selects
@@ -10646,7 +10693,9 @@
             danaTitipanFilterCategory,
             danaTitipanFilterAccount,
             danaTitipanFilterDateFrom,
-            danaTitipanFilterDateTo
+            danaTitipanFilterDateTo,
+            danaTitipanSortColumn,
+            danaTitipanSortDirection
         };
     }
 
@@ -10659,6 +10708,8 @@
         danaTitipanFilterAccount = state.danaTitipanFilterAccount !== undefined ? state.danaTitipanFilterAccount : danaTitipanFilterAccount;
         danaTitipanFilterDateFrom = state.danaTitipanFilterDateFrom !== undefined ? state.danaTitipanFilterDateFrom : danaTitipanFilterDateFrom;
         danaTitipanFilterDateTo = state.danaTitipanFilterDateTo !== undefined ? state.danaTitipanFilterDateTo : danaTitipanFilterDateTo;
+        danaTitipanSortColumn = state.danaTitipanSortColumn !== undefined ? state.danaTitipanSortColumn : danaTitipanSortColumn;
+        danaTitipanSortDirection = state.danaTitipanSortDirection !== undefined ? state.danaTitipanSortDirection : danaTitipanSortDirection;
     }
 
     function resetDanaTitipanFilters$1() {
@@ -10669,12 +10720,28 @@
         danaTitipanFilterDateTo = '';
         danaTitipanCurrentPage = 1;
     }
-
-    let showConfirm$2;
     Promise.resolve().then(function () { return utils; }).then(utils => {
-        showConfirm$2 = utils.showConfirm;
+        utils.showConfirm;
     }).catch(() => {
-        showConfirm$2 = () => Promise.resolve(true);
+    });
+
+    var dana_titipanData = /*#__PURE__*/Object.freeze({
+        __proto__: null,
+        addDanaTitipan: addDanaTitipan,
+        deleteDanaTitipan: deleteDanaTitipan,
+        generateTransactionId: generateTransactionId$1,
+        getDanaTitipanCategories: getDanaTitipanCategories,
+        getDanaTitipanState: getDanaTitipanState,
+        getHunianOptions: getHunianOptions,
+        getKategoriOptions: getKategoriOptions,
+        getPenghuniOptions: getPenghuniOptions,
+        getPeriodeOptions: getPeriodeOptions,
+        getRekeningOptions: getRekeningOptions$1,
+        loadDanaTitipan: loadDanaTitipan,
+        loadDanaTitipanCategories: loadDanaTitipanCategories,
+        resetDanaTitipanFilters: resetDanaTitipanFilters$1,
+        setDanaTitipanState: setDanaTitipanState,
+        updateDanaTitipan: updateDanaTitipan
     });
 
     // Dana Titipan table rendering module
@@ -10723,7 +10790,8 @@
     function displayDanaTitipanTable(data) {
         const state = getDanaTitipanState();
         // Calculate pagination info
-        const totalPages = Math.ceil(data.length / state.danaTitipanItemsPerPage);
+        const effectiveItemsPerPage = state.danaTitipanItemsPerPage === Infinity ? data.length : state.danaTitipanItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
 
         // Handle case where current page is beyond available pages (e.g., after filtering)
         let currentPage = state.danaTitipanCurrentPage;
@@ -10734,8 +10802,8 @@
             currentPage = 1;
         }
 
-        const startIndex = (currentPage - 1) * state.danaTitipanItemsPerPage;
-        const endIndex = startIndex + state.danaTitipanItemsPerPage;
+        const startIndex = (currentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         const tableHtml = createDanaTitipanTableHtml(paginatedData, {
@@ -10819,7 +10887,8 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', () => {
                 const column = header.dataset.column;
-                const currentSort = header.dataset.sort || 'none';
+                const state = getDanaTitipanState();
+                const currentSort = state.danaTitipanSortColumn === column ? state.danaTitipanSortDirection : 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => {
@@ -10891,6 +10960,11 @@
             filteredData = filteredData.filter(item => new Date(item.tanggal) <= new Date(state.danaTitipanFilterDateTo));
         }
 
+        // Apply sorting if specified
+        if (state.danaTitipanSortColumn && state.danaTitipanSortDirection !== 'none') {
+            filteredData = applySorting(filteredData, state.danaTitipanSortColumn, state.danaTitipanSortDirection);
+        }
+
         // Update total count display
         const totalNominal = filteredData.reduce((sum, item) => sum + (item.nominal || 0), 0);
         const totalCountElement = document.getElementById('dana_titipan-total-count');
@@ -10951,7 +11025,7 @@
             const state = getDanaTitipanState();
             itemsPerPageSelect.value = state.danaTitipanItemsPerPage;
             itemsPerPageSelect.addEventListener('change', (e) => {
-                setDanaTitipanState({ danaTitipanItemsPerPage: parseInt(e.target.value), danaTitipanCurrentPage: 1 });
+                setDanaTitipanState({ danaTitipanItemsPerPage: resolveItemsPerPage(e.target.value, 10), danaTitipanCurrentPage: 1 });
                 filterAndDisplayDanaTitipan();
             });
         }
@@ -10987,8 +11061,30 @@
         if (categoryFilter) categoryFilter.value = '';
         if (accountFilter) accountFilter.value = '';
 
-        setDanaTitipanState({ danaTitipanCurrentPage: 1 });
+        setDanaTitipanState({
+            danaTitipanCurrentPage: 1,
+            danaTitipanSortColumn: '',
+            danaTitipanSortDirection: 'none'
+        });
         filterAndDisplayDanaTitipan();
+    }
+
+    // Sort dana_titipan data
+    function sortDanaTitipanData(column, direction) {
+        if (direction === 'none') {
+            setDanaTitipanState({ danaTitipanSortColumn: '', danaTitipanSortDirection: 'none' });
+            filterAndDisplayDanaTitipan(false);
+            return;
+        }
+
+        // Update sort state
+        setDanaTitipanState({
+            danaTitipanSortColumn: column,
+            danaTitipanSortDirection: direction
+        });
+
+        // Re-apply filters and sorting
+        filterAndDisplayDanaTitipan(false);
     }
 
     // Dana Titipan form module
@@ -11028,10 +11124,17 @@
             const formHtml = createDanaTitipanFormHtml(danaTitipan);
             showModal$1('Edit Dana Titipan', formHtml);
 
+            isPopulating = true; // Set populating flag to prevent auto-fill loops
+
             setTimeout(() => {
                 initializeDanaTitipanFormSelects();
                 populateDanaTitipanFormValues(danaTitipan);
                 attachDanaTitipanFormEventListeners(true, danaTitipan.id);
+
+                // Reset isPopulating flag after values settle (populate has 500ms delay)
+                setTimeout(() => {
+                    isPopulating = false;
+                }, 1000);
             }, 100);
 
         } catch (error) {
@@ -11143,6 +11246,7 @@
 
     // Initialize searchable selects in form with smart auto-fill
     let penghuniSearchable$2, hunianSearchable$2, kategoriSearchable, rekeningSearchable, periodeSearchable$1;
+    let isPopulating = false;
     async function initializeDanaTitipanFormSelects() {
         try {
             // Load and initialize SearchableSelect for rekening
@@ -11310,6 +11414,7 @@
 
         // Auto-fill penghuni when hunian is selected
         hunianSearchable$2.selectElement.addEventListener('change', async function() {
+            if (isPopulating) return; // Skip during form populating to avoid loop
             const hunianId = hunianSearchable$2.getValue();
             if (!hunianId) return;
 
@@ -11318,7 +11423,7 @@
                 // Find the option in penghuni dropdown and select it
                 const options = penghuniSearchable$2.data;
                 const optionToSelect = options.find(opt => opt.value === penghuni.id.toString());
-                if (optionToSelect) {
+                if (optionToSelect && penghuniSearchable$2.getValue() !== optionToSelect.value) {
                     penghuniSearchable$2.setValue(optionToSelect.value);
                 }
             }
@@ -11326,6 +11431,7 @@
 
         // Auto-fill hunian when penghuni is selected
         penghuniSearchable$2.selectElement.addEventListener('change', async function() {
+            if (isPopulating) return; // Skip during form populating to avoid loop
             const penghuniId = penghuniSearchable$2.getValue();
             if (!penghuniId) return;
 
@@ -11334,7 +11440,7 @@
                 // Find the option in hunian dropdown and select it
                 const options = hunianSearchable$2.data;
                 const optionToSelect = options.find(opt => opt.value === hunian.id.toString());
-                if (optionToSelect) {
+                if (optionToSelect && hunianSearchable$2.getValue() !== optionToSelect.value) {
                     hunianSearchable$2.setValue(optionToSelect.value);
                 }
             }
@@ -11557,6 +11663,30 @@
         }, 100);
 
         showToast$1('Form berhasil direset', 'info');
+    }
+
+    // Confirm delete dana_titipan
+    async function confirmDeleteDanaTitipan(id) {
+        let showConfirm;
+        try {
+            const utils$1 = await Promise.resolve().then(function () { return utils; });
+            showConfirm = utils$1.showConfirm;
+        } catch (error) {
+            showConfirm = () => Promise.resolve(true);
+        }
+
+        const confirmed = await showConfirm('Apakah Anda yakin ingin menghapus dana titipan ini?');
+        if (confirmed) {
+            const { deleteDanaTitipan } = await Promise.resolve().then(function () { return dana_titipanData; });
+            const result = await deleteDanaTitipan(id);
+            if (result.success) {
+                await loadDanaTitipan();
+                filterAndDisplayDanaTitipan();
+                showToast$1('Dana titipan berhasil dihapus', 'success');
+            } else {
+                showToast$1('Error deleting: ' + result.error, 'danger');
+            }
+        }
     }
 
     // Global function for HTML onclick
@@ -11806,6 +11936,8 @@
     let pemindahbukuanSearchTerm = '';
     let pemindahbukuanFilterDateFrom = '';
     let pemindahbukuanFilterDateTo = '';
+    let pemindahbukuanSortColumn = '';
+    let pemindahbukuanSortDirection = 'none';
 
     // Generate unique transaction ID
     async function generateTransactionId() {
@@ -11844,14 +11976,15 @@
             rekening_ke:rekening_ke_id (jenis_rekening)
         `;
 
-            const { success, data } = await readRecords('pemindahbukuan', {
+            const allData = await loadDataInChunks('pemindahbukuan', {
                 select: selectQuery,
-                orderBy: 'tanggal DESC'
+                orderBy: 'tanggal',
+                ascending: false
             });
 
-            if (!success) throw new Error('Failed to load pemindahbukuan data');
+            if (!allData) throw new Error('Failed to load pemindahbukuan data');
 
-            pemindahbukuanData = data || [];
+            pemindahbukuanData = allData;
 
             if (refreshUI) {
                 // This will be imported and called from the table module
@@ -11908,7 +12041,9 @@
             pemindahbukuanItemsPerPage,
             pemindahbukuanSearchTerm,
             pemindahbukuanFilterDateFrom,
-            pemindahbukuanFilterDateTo
+            pemindahbukuanFilterDateTo,
+            pemindahbukuanSortColumn,
+            pemindahbukuanSortDirection
         };
     }
 
@@ -11919,6 +12054,8 @@
         pemindahbukuanSearchTerm = state.pemindahbukuanSearchTerm !== undefined ? state.pemindahbukuanSearchTerm : pemindahbukuanSearchTerm;
         pemindahbukuanFilterDateFrom = state.pemindahbukuanFilterDateFrom !== undefined ? state.pemindahbukuanFilterDateFrom : pemindahbukuanFilterDateFrom;
         pemindahbukuanFilterDateTo = state.pemindahbukuanFilterDateTo !== undefined ? state.pemindahbukuanFilterDateTo : pemindahbukuanFilterDateTo;
+        pemindahbukuanSortColumn = state.pemindahbukuanSortColumn !== undefined ? state.pemindahbukuanSortColumn : pemindahbukuanSortColumn;
+        pemindahbukuanSortDirection = state.pemindahbukuanSortDirection !== undefined ? state.pemindahbukuanSortDirection : pemindahbukuanSortDirection;
     }
 
     // Import UI-related functions dynamically
@@ -12174,7 +12311,7 @@
     }
 
     async function confirmDeletePemindahbukuan(id) {
-        const confirmed = await showConfirm$6('Apakah Anda yakin ingin menghapus transfer ini?');
+        const confirmed = await showConfirm$5('Apakah Anda yakin ingin menghapus transfer ini?');
         if (confirmed) {
             // This will be imported from the data module
             if (typeof deletePemindahbukuan === 'function') {
@@ -12266,6 +12403,11 @@
             filteredData = filteredData.filter(item => new Date(item.tanggal) <= new Date(state.pemindahbukuanFilterDateTo));
         }
 
+        // Apply sorting if specified
+        if (state.pemindahbukuanSortColumn && state.pemindahbukuanSortDirection !== 'none') {
+            filteredData = applySorting(filteredData, state.pemindahbukuanSortColumn, state.pemindahbukuanSortDirection);
+        }
+
         // Update total count display
         const totalNominal = filteredData.reduce((sum, item) => sum + (item.nominal || 0), 0);
         const totalCountElement = document.getElementById('pemindahbukuan-total-count');
@@ -12281,11 +12423,12 @@
     // Display pemindahbukuan table with pagination
     function displayPemindahbukuanTable(data) {
         const state = getPemindahbukuanState();
-        const startIndex = (state.pemindahbukuanCurrentPage - 1) * state.pemindahbukuanItemsPerPage;
-        const endIndex = startIndex + state.pemindahbukuanItemsPerPage;
+        const effectiveItemsPerPage = state.pemindahbukuanItemsPerPage === Infinity ? data.length : state.pemindahbukuanItemsPerPage;
+        const startIndex = (state.pemindahbukuanCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
-        const totalPages = Math.ceil(data.length / state.pemindahbukuanItemsPerPage);
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
 
         const tableHtml = createPemindahbukuanTableHtml(paginatedData);
         const paginationHtml = renderPagination$1('pemindahbukuan', state.pemindahbukuanCurrentPage, totalPages);
@@ -12319,7 +12462,7 @@
 
         if (data.length > 0) {
             data.forEach((item) => {
-                ((getPemindahbukuanState()).pemindahbukuanCurrentPage - 1) * (getPemindahbukuanState()).pemindahbukuanItemsPerPage + data.indexOf(item) + 1;
+                (getPemindahbukuanState()).pemindahbukuanItemsPerPage === Infinity ? data.indexOf(item) + 1 : ((getPemindahbukuanState()).pemindahbukuanCurrentPage - 1) * (getPemindahbukuanState()).pemindahbukuanItemsPerPage + data.indexOf(item) + 1;
                 html += `<tr>
                 ${pemindahbukuanTableColumns.map(col => {
                     const value = col.render ? col.render(item) : getNestedValue(item, col.key) || '-';
@@ -12352,8 +12495,41 @@
         const tableElement = document.getElementById('pemindahbukuan-table');
         if (!tableElement) return;
 
-        // This would be implemented if sorting is needed
-        // For now, sorting logic can be added later
+        const sortableHeaders = tableElement.querySelectorAll('.sortable');
+
+        sortableHeaders.forEach(header => {
+            header.addEventListener('click', () => {
+                const column = header.dataset.column;
+                const state = getPemindahbukuanState();
+                const currentSort = state.pemindahbukuanSortColumn === column ? state.pemindahbukuanSortDirection : 'none';
+
+                // Reset all sort indicators
+                sortableHeaders.forEach(h => h.dataset.sort = 'none');
+
+                let newSort = 'asc';
+                if (currentSort === 'asc') newSort = 'desc';
+                else if (currentSort === 'desc') newSort = 'none';
+
+                header.dataset.sort = newSort;
+
+                // Update sort icons
+                const icon = header.querySelector('.sort-icon');
+                if (icon) {
+                    if (newSort === 'asc') icon.className = 'bi bi-chevron-up sort-icon';
+                    else if (newSort === 'desc') icon.className = 'bi bi-chevron-down sort-icon';
+                    else icon.className = 'bi bi-chevron-expand sort-icon';
+                }
+
+                // Apply sorting using dynamic import to avoid circular dependency
+                Promise.resolve().then(function () { return pemindahbukuanFilters; }).then(({ sortPemindahbukuanData }) => {
+                    if (typeof sortPemindahbukuanData === 'function') {
+                        sortPemindahbukuanData(column, newSort);
+                    }
+                }).catch(err => {
+                    console.error('Error loading sort module:', err);
+                });
+            });
+        });
     }
 
     // Change page function for pagination
@@ -12402,7 +12578,7 @@
             const state = getPemindahbukuanState();
             itemsPerPageSelect.value = state.pemindahbukuanItemsPerPage;
             itemsPerPageSelect.addEventListener('change', (e) => {
-                setPemindahbukuanState({ pemindahbukuanItemsPerPage: parseInt(e.target.value), pemindahbukuanCurrentPage: 1 });
+                setPemindahbukuanState({ pemindahbukuanItemsPerPage: resolveItemsPerPage(e.target.value, 10), pemindahbukuanCurrentPage: 1 });
                 filterAndDisplayPemindahbukuanWrapper();
             });
         }
@@ -12414,7 +12590,9 @@
             pemindahbukuanSearchTerm: '',
             pemindahbukuanFilterDateFrom: '',
             pemindahbukuanFilterDateTo: '',
-            pemindahbukuanCurrentPage: 1
+            pemindahbukuanCurrentPage: 1,
+            pemindahbukuanSortColumn: '',
+            pemindahbukuanSortDirection: 'none'
         });
 
         // Reset UI elements
@@ -12427,11 +12605,30 @@
         filterAndDisplayPemindahbukuanWrapper();
     }
 
+    // Sort pemindahbukuan data
+    function sortPemindahbukuanData(column, direction) {
+        if (direction === 'none') {
+            setPemindahbukuanState({ pemindahbukuanSortColumn: '', pemindahbukuanSortDirection: 'none' });
+            filterAndDisplayPemindahbukuanWrapper(false);
+            return;
+        }
+
+        // Update sort state
+        setPemindahbukuanState({
+            pemindahbukuanSortColumn: column,
+            pemindahbukuanSortDirection: direction
+        });
+
+        // Re-apply filters and sorting
+        filterAndDisplayPemindahbukuanWrapper(false);
+    }
+
     var pemindahbukuanFilters = /*#__PURE__*/Object.freeze({
         __proto__: null,
         filterAndDisplayPemindahbukuan: filterAndDisplayPemindahbukuanWrapper,
         initializePemindahbukuanSearchAndFilter: initializePemindahbukuanSearchAndFilter,
-        resetPemindahbukuanFilters: resetPemindahbukuanFilters
+        resetPemindahbukuanFilters: resetPemindahbukuanFilters,
+        sortPemindahbukuanData: sortPemindahbukuanData
     });
 
     // Pemindahbukuan transaction module
@@ -13503,8 +13700,9 @@
         `;
         }
 
-        const startIndex = (meteranAirBillingCurrentPage - 1) * meteranAirBillingItemsPerPage;
-        const endIndex = startIndex + meteranAirBillingItemsPerPage;
+        const effectiveItemsPerPage = meteranAirBillingItemsPerPage === Infinity ? meteranAirBillingTableData.length : meteranAirBillingItemsPerPage;
+        const startIndex = (meteranAirBillingCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, meteranAirBillingTableData.length);
         const pageData = meteranAirBillingTableData.slice(startIndex, endIndex);
 
         return pageData.map(item => `
@@ -13548,7 +13746,8 @@
 
     // Render pagination
     function renderMeteranAirBillingPagination() {
-        const totalPages = Math.ceil(meteranAirBillingTableData.length / meteranAirBillingItemsPerPage);
+        const effectiveItemsPerPage = meteranAirBillingItemsPerPage === Infinity ? meteranAirBillingTableData.length : meteranAirBillingItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(meteranAirBillingTableData.length / effectiveItemsPerPage));
         if (totalPages <= 1) return '';
 
         let paginationHtml = '';
@@ -13667,8 +13866,9 @@
 
     // Get display range text
     function getMeteranAirBillingDisplayRange() {
-        const startIndex = (meteranAirBillingCurrentPage - 1) * meteranAirBillingItemsPerPage + 1;
-        const endIndex = Math.min(startIndex + meteranAirBillingItemsPerPage - 1, meteranAirBillingTableData.length);
+        const effectiveItemsPerPage = meteranAirBillingItemsPerPage === Infinity ? meteranAirBillingTableData.length : meteranAirBillingItemsPerPage;
+        const startIndex = (meteranAirBillingCurrentPage - 1) * effectiveItemsPerPage + 1;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage - 1, meteranAirBillingTableData.length);
         return `${startIndex}-${endIndex}`;
     }
 
@@ -14011,6 +14211,20 @@
 
             if (!periode) throw new Error('Periode tidak ditemukan');
 
+            // Prevent double billing: fetch hunian IDs that already have a bill for this period
+            const { data: existingBills, error: existingError } = await supabase$1
+                .from('tagihan_ipl')
+                .select('hunian_id')
+                .eq('periode_id', periodeId);
+
+            if (existingError) {
+                console.error('❌ Error checking existing bills:', existingError);
+            }
+            const existingHunianIds = new Set((existingBills || []).map(b => b.hunian_id).filter(Boolean));
+            if (existingHunianIds.size > 0) {
+                console.log(`   ⚠️ ${existingHunianIds.size} hunian already have bills for this period - they will be skipped`);
+            }
+
             // Use period start date to find appropriate tariffs
             const periodDate = periode.tanggal_awal;
             console.log(`🔍 Generating IPL bills for period ${periode.nama_periode} (${periodDate})`);
@@ -14102,6 +14316,16 @@
             console.log(`   📊 Tariff summary: ${Object.keys(tariffMap).join(', ')}`);
 
             for (const hunian of hunianData) {
+                // Skip households that already have a bill for this period (prevent double input)
+                if (existingHunianIds.has(hunian.id)) {
+                    results.push({
+                        type: 'skipped',
+                        message: `${hunian.nomor_blok_rumah} dilewati: sudah mempunyai tagihan IPL pada periode ini`,
+                        hunian: hunian.nomor_blok_rumah
+                    });
+                    continue;
+                }
+
                 // Determine IPL type based on household conditions
                 let iplType = 'IPL'; // Default
 
@@ -14403,6 +14627,27 @@
         }
     }
 
+    // Get set of hunian IDs that already have an IPL bill for a period (lightweight, no joins)
+    async function getExistingTagihanHunianIds(periodeId) {
+        try {
+            const { data, error } = await supabase$1
+                .from('tagihan_ipl')
+                .select('hunian_id')
+                .eq('periode_id', periodeId);
+
+            if (error) throw error;
+
+            return {
+                success: true,
+                hunianIds: new Set((data || []).map(b => b.hunian_id).filter(Boolean)),
+                count: (data || []).length
+            };
+        } catch (error) {
+            console.error('Error getting existing tagihan hunian IDs:', error);
+            return { success: false, message: error.message, hunianIds: new Set() };
+        }
+    }
+
     // Helper functions
     async function getPeriodeById(periodeId) {
         try {
@@ -14441,7 +14686,8 @@
         __proto__: null,
         allocatePaymentToSpecificTagihanIpl: allocatePaymentToSpecificTagihanIpl,
         allocatePaymentToTagihanIpl: allocatePaymentToTagihanIpl,
-        generateTagihanIplForPeriod: generateTagihanIplForPeriod
+        generateTagihanIplForPeriod: generateTagihanIplForPeriod,
+        getExistingTagihanHunianIds: getExistingTagihanHunianIds
     });
 
     // Tagihan IPL table module
@@ -14451,11 +14697,14 @@
     // Global state
     let currentPeriodeId$1 = null;
     let currentHunianData$1 = [];
+    // Set of hunian IDs that already have an IPL bill for the current period
+    let existingHunianIds = new Set();
 
     // Display tagihan IPL input form
-    function displayTagihanIplTable(periodeId, hunianData) {
+    function displayTagihanIplTable(periodeId, hunianData, existingHunianIdSet = new Set()) {
         currentPeriodeId$1 = periodeId;
         currentHunianData$1 = hunianData;
+        existingHunianIds = existingHunianIdSet instanceof Set ? existingHunianIdSet : new Set(existingHunianIdSet || []);
 
         const tableContainer = document.getElementById('tagihan_ipl-content');
 
@@ -14475,12 +14724,17 @@
 
                 <div class="alert alert-info">
                     <strong>Petunjuk:</strong> Pilih type tagihan untuk setiap rumah. Sistem akan otomatis generate tagihan berdasarkan tarif aktif.
+                    ${existingHunianIds.size > 0 ? `
+                        <br><strong>Catatan:</strong> <span class="badge bg-warning text-dark">Sudah ada tagihan</span>
+                        menandai hunian yang sudah mempunyai tagihan IPL pada periode ini — tagihan tersebut
+                        <strong>tidak bisa diinput ulang</strong> untuk mencegah input ganda.
+                    ` : ''}
                 </div>
 
                 <div class="card">
                     <div class="card-body">
                         <div id="tagihan_ipl-table-container">
-                            ${generateTagihanIplInputTableHtml(hunianData)}
+                            ${generateTagihanIplInputTableHtml(hunianData, existingHunianIds)}
                         </div>
                     </div>
                 </div>
@@ -14492,7 +14746,7 @@
     }
 
     // Generate table for IPL billing type input
-    function generateTagihanIplInputTableHtml(hunianData) {
+    function generateTagihanIplInputTableHtml(hunianData, existingHunianIdSet = new Set()) {
         if (!hunianData || hunianData.length === 0) {
             return `
             <div class="text-center py-4">
@@ -14516,10 +14770,20 @@
                     </tr>
                 </thead>
                 <tbody>
-                    ${hunianData.map((hunian, index) => `
-                        <tr>
+                    ${hunianData.map((hunian, index) => {
+                        const hasExistingBill = existingHunianIdSet.has(hunian.id);
+                        return `
+                        <tr class="${hasExistingBill ? 'table-warning' : ''}">
                             <td>${index + 1}</td>
-                            <td>${hunian.nomor_blok_rumah}</td>
+                            <td>
+                                ${hunian.nomor_blok_rumah}
+                                ${hasExistingBill ? `
+                                    <br>
+                                    <span class="badge bg-warning text-dark" title="Hunian ini sudah mempunyai tagihan IPL pada periode ini">
+                                        Sudah ada tagihan
+                                    </span>
+                                ` : ''}
+                            </td>
                             <td>
                                 <span class="badge ${hunian.status === 'berpenghuni' ? 'bg-success' : 'bg-secondary'}">
                                     ${hunian.status}
@@ -14530,26 +14794,27 @@
                             <td>
                                 <select class="form-select form-select-sm ipl-type-select"
                                         data-hunian-id="${hunian.id}"
+                                        ${hasExistingBill ? 'disabled title="Hunian sudah punya tagihan pada periode ini"' : ''}
                                         onchange="updateIplTypePreview(this)">
                                     <option value="">Pilih Type</option>
-                                    <option value="IPL" ${getDefaultType(hunian) === 'IPL' ? 'selected' : ''}>
+                                    <option value="IPL" ${!hasExistingBill && getDefaultType(hunian) === 'IPL' ? 'selected' : ''}>
                                         IPL Normal
                                     </option>
-                                    <option value="IPL_RUMAH_KOSONG" ${getDefaultType(hunian) === 'IPL_RUMAH_KOSONG' ? 'selected' : ''}>
+                                    <option value="IPL_RUMAH_KOSONG" ${!hasExistingBill && getDefaultType(hunian) === 'IPL_RUMAH_KOSONG' ? 'selected' : ''}>
                                         IPL Rumah Kosong
                                     </option>
-                                    <option value="DAU" ${getDefaultType(hunian) === 'DAU' ? 'selected' : ''}>
+                                    <option value="DAU" ${!hasExistingBill && getDefaultType(hunian) === 'DAU' ? 'selected' : ''}>
                                         DAU
                                     </option>
                                 </select>
                             </td>
                             <td>
                                 <span class="ipl-preview" data-hunian-id="${hunian.id}">
-                                    ${getPreviewAmount(getDefaultType(hunian))}
+                                    ${hasExistingBill ? '-' : getPreviewAmount(getDefaultType(hunian))}
                                 </span>
                             </td>
                         </tr>
-                    `).join('')}
+                    `;}).join('')}
                 </tbody>
             </table>
         </div>
@@ -14560,7 +14825,13 @@
                     <div class="card">
                         <div class="card-body">
                             <h6>Summary:</h6>
-                            <p id="ipl-summary">Total rumah: ${hunianData.length}</p>
+                            <p id="ipl-summary">
+                                Total rumah: ${hunianData.length}<br>
+                                ${existingHunianIdSet.size > 0 ? `
+                                    Sudah ada tagihan: ${hunianData.filter(h => existingHunianIdSet.has(h.id)).length} (tidak bisa diinput ulang)<br>
+                                    Bisa diinput: ${hunianData.filter(h => !existingHunianIdSet.has(h.id)).length}
+                                ` : ''}
+                            </p>
                         </div>
                     </div>
                 </div>
@@ -14655,8 +14926,14 @@
         const selects = document.querySelectorAll('.ipl-type-select');
 
         selects.forEach(select => {
+            // Skip disabled selects (hunian already has a bill for this period)
+            if (select.disabled) return;
+
             const hunianId = select.getAttribute('data-hunian-id');
             const type = select.value;
+
+            // Extra safety: skip hunian known to already have a bill
+            if (existingHunianIds.has(hunianId)) return;
 
             if (type) {
                 // Find hunian data
@@ -14671,7 +14948,11 @@
         });
 
         if (billingData.length === 0) {
-            showToast$1('Pilih type tagihan untuk minimal 1 rumah', 'warning');
+            if (existingHunianIds.size > 0) {
+                showToast$1('Semua hunian pada periode ini sudah mempunyai tagihan IPL. Tidak ada yang perlu diinput ulang.', 'info');
+            } else {
+                showToast$1('Pilih type tagihan untuk minimal 1 rumah', 'warning');
+            }
             return;
         }
 
@@ -14687,9 +14968,15 @@
             if (result.success) {
                 showToast$1(`Berhasil generate ${result.count} tagihan IPL`, 'success');
 
-                // Refresh the page or show results
+                // Refresh the table so newly generated bills are marked & disabled (prevent double input)
+                const refreshed = await getExistingTagihanHunianIds(currentPeriodeId$1);
+                if (refreshed.success) {
+                    displayTagihanIplTable(currentPeriodeId$1, currentHunianData$1, refreshed.hunianIds);
+                } else {
+                    console.error('Gagal refresh penanda tagihan yang sudah ada:', refreshed.message);
+                }
+
                 setTimeout(() => {
-                    // Could redirect to tagihan IPL view or refresh current page
                     showToast$1('Tagihan IPL berhasil dibuat!', 'success');
                 }, 1000);
             } else {
@@ -14722,8 +15009,28 @@
                 return;
             }
 
-            // Display the input table
-            displayTagihanIplTable(periodeId, hunianData);
+            // Check which households already have IPL bills for this period (prevent double input)
+            let existingHunianIds = new Set();
+            let existingBillsCount = 0;
+            const existingResult = await getExistingTagihanHunianIds(periodeId);
+            if (existingResult.success) {
+                existingHunianIds = existingResult.hunianIds;
+                existingBillsCount = existingResult.count;
+            } else {
+                // Never fail silently — warn the user that the duplicate check could not run
+                console.error('Gagal memuat tagihan IPL yang sudah ada:', existingResult.message);
+                showToast$1('Peringatan: gagal memuat data tagihan yang sudah ada pada periode ini. Pengecekan input ganda mungkin tidak akurat.', 'warning');
+            }
+
+            if (existingBillsCount > 0) {
+                showToast$1(
+                    `${existingBillsCount} tagihan IPL sudah terdaftar pada periode ini. Hunian yang sudah punya tagihan dinonaktifkan untuk mencegah input ganda.`,
+                    'warning'
+                );
+            }
+
+            // Display the input table (with existing bills marked & disabled)
+            displayTagihanIplTable(periodeId, hunianData, existingHunianIds);
 
         } catch (error) {
             console.error('Error loading IPL billing input:', error);
@@ -16760,6 +17067,7 @@
                                 <div class="col-md-2">
                                     <label for="ipl-items-per-page" class="form-label">Data per Halaman:</label>
                                     <select class="form-select" id="ipl-items-per-page">
+                                            <option value="all">Semua</option>
                                         <option value="5">5</option>
                                         <option value="10" selected>10</option>
                                         <option value="25">25</option>
@@ -16799,9 +17107,10 @@
 
     // Render IPL Table with pagination
     function renderIPLTable(data) {
-        const totalPages = Math.ceil(data.length / iplItemsPerPage);
-        const startIndex = (iplCurrentPage - 1) * iplItemsPerPage;
-        const endIndex = startIndex + iplItemsPerPage;
+        const effectiveItemsPerPage = iplItemsPerPage === Infinity ? data.length : iplItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
+        const startIndex = (iplCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         const tableHtml = `
@@ -16900,7 +17209,7 @@
         // Items per page functionality
         if (itemsPerPageSelect) {
             itemsPerPageSelect.addEventListener('change', (e) => {
-                updateIPLItemsPerPage(parseInt(e.target.value));
+                updateIPLItemsPerPage(resolveItemsPerPage(e.target.value, 10));
             });
         }
     }
@@ -16978,7 +17287,6 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', () => {
                 const column = header.dataset.column;
-                const currentSort = header.dataset.sort || 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => {
@@ -16989,31 +17297,23 @@
 
                 // Determine new sort direction
                 let newSort = 'asc';
-                if (currentSort === 'asc') newSort = 'desc';
-                else if (currentSort === 'desc') newSort = 'none';
 
                 header.dataset.sort = newSort;
 
                 // Update icon
                 const icon = header.querySelector('.sort-icon');
                 if (icon) {
-                    if (newSort === 'asc') icon.className = 'bi bi-chevron-up sort-icon';
-                    else if (newSort === 'desc') icon.className = 'bi bi-chevron-down sort-icon';
-                    else icon.className = 'bi bi-chevron-expand sort-icon';
+                    icon.className = 'bi bi-chevron-up sort-icon';
                 }
 
                 // Apply sorting
-                sortIPLData(column, newSort);
+                sortIPLData(column);
             });
         });
     }
 
     // Sort IPL Data
     function sortIPLData(column, direction) {
-        if (direction === 'none') {
-            renderIPLTable(iplViewDataGlobal);
-            return;
-        }
 
         let filteredData = [...iplViewDataGlobal];
 
@@ -17046,17 +17346,15 @@
 
             // Handle null/undefined values
             if (aVal == null && bVal == null) return 0;
-            if (aVal == null) return direction === 'asc' ? 1 : -1;
-            if (bVal == null) return direction === 'asc' ? -1 : 1;
+            if (aVal == null) return 1 ;
+            if (bVal == null) return -1 ;
 
             // Convert to strings for comparison
             aVal = String(aVal).toLowerCase();
             bVal = String(bVal).toLowerCase();
 
-            if (direction === 'asc') {
+            {
                 return aVal.localeCompare(bVal);
-            } else {
-                return bVal.localeCompare(aVal);
             }
         });
 
@@ -17095,6 +17393,7 @@
     let airViewDataGlobal = [];
     let airCurrentPage = 1;
     let airItemsPerPage = 10;
+    let airSortColumn = "";
 
     // Global state for Rekap Air
     let airRekapDataGlobal = [];
@@ -17366,6 +17665,7 @@
                                 <div class="col-md-2">
                                     <label for="air-items-per-page" class="form-label">Data per Halaman:</label>
                                     <select class="form-select" id="air-items-per-page">
+                                            <option value="all">Semua</option>
                                         <option value="5">5</option>
                                         <option value="10" selected>10</option>
                                         <option value="25">25</option>
@@ -17405,9 +17705,10 @@
 
     // Render Air Table with pagination
     function renderAirTable(data) {
-        const totalPages = Math.ceil(data.length / airItemsPerPage);
-        const startIndex = (airCurrentPage - 1) * airItemsPerPage;
-        const endIndex = startIndex + airItemsPerPage;
+        const effectiveItemsPerPage = airItemsPerPage === Infinity ? data.length : airItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
+        const startIndex = (airCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         const tableHtml = `
@@ -17500,7 +17801,7 @@
         // Items per page functionality
         if (itemsPerPageSelect) {
             itemsPerPageSelect.addEventListener('change', (e) => {
-                updateAirItemsPerPage(parseInt(e.target.value));
+                updateAirItemsPerPage(resolveItemsPerPage(e.target.value, 10));
             });
         }
     }
@@ -17571,7 +17872,7 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', () => {
                 const column = header.dataset.column;
-                const currentSort = header.dataset.sort || 'none';
+                const currentSort = airSortColumn === column ? airSortDirection : 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => {
@@ -19420,6 +19721,8 @@
     let pemasukanViewDataGlobal = [];
     let pemasukanCurrentPage = 1;
     let pemasukanItemsPerPage = 10;
+    let pemasukanSortColumn = "";
+    let pemasukanSortDirection = "none";
     // Use global periode cache shared across modules
     const pemasukanPeriodeCache = globalPeriodeCache;
 
@@ -19634,20 +19937,6 @@
             let transactions = [];
 
             // Get all pemasukan transactions within the selected periods
-            let pemasukanQuery = supabase$1
-                .from('pemasukan')
-                .select(`
-                id,
-                id_transaksi,
-                tanggal,
-                nominal,
-                penghuni:penghuni_id (nama_kepala_keluarga),
-                rekening:rekening_id (jenis_rekening),
-                kategori:kategori_id (nama_kategori),
-                keterangan
-            `).range(0, 999999);
-
-            // If specific periods are selected, filter by date range
             if (defaultYear !== 'all' && periods.length > 0) {
                 // Create date ranges from selected periods
                 const dateRanges = periods.map(p => ({
@@ -19655,13 +19944,21 @@
                     end: p.tanggal_akhir
                 }));
 
-                // For multiple periods, we need to use OR logic
-                // Supabase doesn't support complex OR in single query easily, so we'll filter client-side for now
-                const { data: allPemasukanData, error: allPemasukanError } = await pemasukanQuery;
+                const allPemasukanData = await loadDataInChunks('pemasukan', {
+                    select: `
+                    id,
+                    id_transaksi,
+                    tanggal,
+                    nominal,
+                    penghuni:penghuni_id (nama_kepala_keluarga),
+                    rekening:rekening_id (jenis_rekening),
+                    kategori:kategori_id (nama_kategori),
+                    keterangan
+                `,
+                    orderBy: 'tanggal',
+                    ascending: false
+                });
 
-                if (allPemasukanError) throw allPemasukanError;
-
-                // Filter transactions that fall within any of the selected period ranges
                 const filteredTransactions = (allPemasukanData || []).filter(transaction => {
                     const transactionDate = new Date(transaction.tanggal);
                     return dateRanges.some(range => {
@@ -19673,10 +19970,20 @@
 
                 transactions = filteredTransactions.sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal));
             } else {
-                // Get all transactions if "all" is selected
-                const { data: pemasukanData, error: pemasukanError } = await pemasukanQuery.order('tanggal', { ascending: false });
-                if (pemasukanError) throw pemasukanError;
-                transactions = pemasukanData || [];
+                transactions = await loadDataInChunks('pemasukan', {
+                    select: `
+                    id,
+                    id_transaksi,
+                    tanggal,
+                    nominal,
+                    penghuni:penghuni_id (nama_kepala_keluarga),
+                    rekening:rekening_id (jenis_rekening),
+                    kategori:kategori_id (nama_kategori),
+                    keterangan
+                `,
+                    orderBy: 'tanggal',
+                    ascending: false
+                });
             }
 
             // Store data globally for search/filter operations
@@ -19747,6 +20054,7 @@
                                 <div class="col-md-2">
                                     <label for="pemasukan-items-per-page" class="form-label">Data per Halaman:</label>
                                     <select class="form-select" id="pemasukan-items-per-page">
+                                            <option value="all">Semua</option>
                                         <option value="5">5</option>
                                         <option value="10" selected>10</option>
                                         <option value="25">25</option>
@@ -19789,9 +20097,10 @@
 
     // Render Pemasukan Table with pagination
     async function renderPemasukanTable(data) {
-        const totalPages = Math.ceil(data.length / pemasukanItemsPerPage);
-        const startIndex = (pemasukanCurrentPage - 1) * pemasukanItemsPerPage;
-        const endIndex = startIndex + pemasukanItemsPerPage;
+        const effectiveItemsPerPage = pemasukanItemsPerPage === Infinity ? data.length : pemasukanItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
+        const startIndex = (pemasukanCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         // Pre-load periode data for all items in current page
@@ -19886,7 +20195,7 @@
         // Items per page functionality
         if (itemsPerPageSelect) {
             itemsPerPageSelect.addEventListener('change', (e) => {
-                updatePemasukanItemsPerPage(parseInt(e.target.value));
+                updatePemasukanItemsPerPage(resolveItemsPerPage(e.target.value, 10));
             });
         }
     }
@@ -19936,7 +20245,7 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', () => {
                 const column = header.dataset.column;
-                const currentSort = header.dataset.sort || 'none';
+                const currentSort = pemasukanSortColumn === column ? pemasukanSortDirection : 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => {
@@ -19969,9 +20278,15 @@
     // Sort Pemasukan Data
     function sortPemasukanData(column, direction) {
         if (direction === 'none') {
+            pemasukanSortColumn = '';
+            pemasukanSortDirection = 'none';
             renderPemasukanTable(pemasukanViewDataGlobal);
             return;
         }
+
+        // Update sort state
+        pemasukanSortColumn = column;
+        pemasukanSortDirection = direction;
 
         let filteredData = [...pemasukanViewDataGlobal];
 
@@ -20282,19 +20597,6 @@
             let transactions = [];
 
             // Get all pengeluaran transactions within the selected periods
-            let pengeluaranQuery = supabase$1
-                .from('pengeluaran')
-                .select(`
-                tanggal,
-                nominal,
-                keterangan,
-                kategori:kategori_id (nama_kategori),
-                subkategori:subkategori_id (nama_subkategori),
-                penerima,
-                link_url
-            `).range(0, 999999);
-
-            // If specific periods are selected, filter by date range
             if (defaultYear !== 'all' && periods.length > 0) {
                 // Create date ranges from selected periods
                 const dateRanges = periods.map(p => ({
@@ -20302,13 +20604,20 @@
                     end: p.tanggal_akhir
                 }));
 
-                // For multiple periods, we need to use OR logic
-                // Supabase doesn't support complex OR in single query easily, so we'll filter client-side for now
-                const { data: allPengeluaranData, error: allPengeluaranError } = await pengeluaranQuery;
+                const allPengeluaranData = await loadDataInChunks('pengeluaran', {
+                    select: `
+                    tanggal,
+                    nominal,
+                    keterangan,
+                    kategori:kategori_id (nama_kategori),
+                    subkategori:subkategori_id (nama_subkategori),
+                    penerima,
+                    link_url
+                `,
+                    orderBy: 'tanggal',
+                    ascending: false
+                });
 
-                if (allPengeluaranError) throw allPengeluaranError;
-
-                // Filter transactions that fall within any of the selected period ranges
                 const filteredTransactions = (allPengeluaranData || []).filter(transaction => {
                     const transactionDate = new Date(transaction.tanggal);
                     return dateRanges.some(range => {
@@ -20320,10 +20629,19 @@
 
                 transactions = filteredTransactions.sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal));
             } else {
-                // Get all transactions if "all" is selected
-                const { data: pengeluaranData, error: pengeluaranError } = await pengeluaranQuery.order('tanggal', { ascending: false });
-                if (pengeluaranError) throw pengeluaranError;
-                transactions = pengeluaranData || [];
+                transactions = await loadDataInChunks('pengeluaran', {
+                    select: `
+                    tanggal,
+                    nominal,
+                    keterangan,
+                    kategori:kategori_id (nama_kategori),
+                    subkategori:subkategori_id (nama_subkategori),
+                    penerima,
+                    link_url
+                `,
+                    orderBy: 'tanggal',
+                    ascending: false
+                });
             }
 
             // Store data globally for search/filter operations
@@ -20392,6 +20710,7 @@
                                 <div class="col-md-2">
                                     <label for="pengeluaran-items-per-page" class="form-label">Data per Halaman:</label>
                                     <select class="form-select" id="pengeluaran-items-per-page">
+                                            <option value="all">Semua</option>
                                         <option value="5">5</option>
                                         <option value="10" selected>10</option>
                                         <option value="25">25</option>
@@ -20435,15 +20754,16 @@
     // Render Pengeluaran Table with pagination
     function renderPengeluaranTable(data) {
         // Ensure current page is valid
-        const totalPages = Math.ceil(data.length / pengeluaranItemsPerPage);
+        const effectiveItemsPerPage = pengeluaranItemsPerPage === Infinity ? data.length : pengeluaranItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(data.length / effectiveItemsPerPage));
         if (pengeluaranCurrentPage > totalPages && totalPages > 0) {
             pengeluaranCurrentPage = totalPages;
         } else if (pengeluaranCurrentPage < 1 || totalPages === 0) {
             pengeluaranCurrentPage = 1;
         }
 
-        const startIndex = (pengeluaranCurrentPage - 1) * pengeluaranItemsPerPage;
-        const endIndex = Math.min(startIndex + pengeluaranItemsPerPage, data.length);
+        const startIndex = (pengeluaranCurrentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, data.length);
         const paginatedData = data.slice(startIndex, endIndex);
 
         const tableHtml = `
@@ -20493,11 +20813,21 @@
                             <span aria-hidden="true">&laquo;</span>
                         </a>
                     </li>
-                    ${Array.from({length: totalPages}, (_, i) => i + 1).map(page => `
-                        <li class="page-item ${page === pengeluaranCurrentPage ? 'active' : ''}">
-                            <a class="page-link" href="#" onclick="changePengeluaranViewPage(${page}); return false;">${page}</a>
-                        </li>
-                    `).join('')}
+                    <li class="page-item ${1 === pengeluaranCurrentPage ? 'active' : ''}">
+                        <a class="page-link" href="#" onclick="event.preventDefault(); changePengeluaranViewPage(1)">1</a>
+                    </li>
+                    ${pengeluaranCurrentPage > 3 ? '<li class="page-item disabled"><span class="page-link">...</span></li>' : ''}
+                    ${Array.from({length: Math.min(totalPages, pengeluaranCurrentPage + 2) - Math.max(2, pengeluaranCurrentPage - 2) + 1}, (_, i) => {
+                        const page = Math.max(2, pengeluaranCurrentPage - 2) + i;
+                        return page > 1 && page < totalPages ?
+                            `<li class="page-item ${page === pengeluaranCurrentPage ? 'active' : ''}">
+                                <a class="page-link" href="#" onclick="event.preventDefault(); changePengeluaranViewPage(${page})">${page}</a>
+                            </li>` : '';
+                    }).join('')}
+                    ${pengeluaranCurrentPage < totalPages - 2 ? '<li class="page-item disabled"><span class="page-link">...</span></li>' : ''}
+                    ${totalPages > 1 ? `<li class="page-item ${totalPages === pengeluaranCurrentPage ? 'active' : ''}">
+                        <a class="page-link" href="#" onclick="event.preventDefault(); changePengeluaranViewPage(${totalPages})">${totalPages}</a>
+                    </li>` : ''}
                     <li class="page-item ${pengeluaranCurrentPage === totalPages ? 'disabled' : ''}">
                         <a class="page-link" href="#" onclick="changePengeluaranViewPage(${pengeluaranCurrentPage + 1}); return false;" aria-label="Next">
                             <span aria-hidden="true">&raquo;</span>
@@ -20532,7 +20862,7 @@
         // Items per page functionality
         if (itemsPerPageSelect) {
             itemsPerPageSelect.addEventListener('change', (e) => {
-                updatePengeluaranItemsPerPage(parseInt(e.target.value));
+                updatePengeluaranItemsPerPage(resolveItemsPerPage(e.target.value, 10));
             });
         }
     }
@@ -20584,7 +20914,6 @@
         sortableHeaders.forEach(header => {
             header.addEventListener('click', () => {
                 const column = header.dataset.column;
-                const currentSort = header.dataset.sort || 'none';
 
                 // Reset all sort indicators
                 sortableHeaders.forEach(h => {
@@ -20595,31 +20924,23 @@
 
                 // Determine new sort direction
                 let newSort = 'asc';
-                if (currentSort === 'asc') newSort = 'desc';
-                else if (currentSort === 'desc') newSort = 'none';
 
                 header.dataset.sort = newSort;
 
                 // Update icon
                 const icon = header.querySelector('.sort-icon');
                 if (icon) {
-                    if (newSort === 'asc') icon.className = 'bi bi-chevron-up sort-icon';
-                    else if (newSort === 'desc') icon.className = 'bi bi-chevron-down sort-icon';
-                    else icon.className = 'bi bi-chevron-expand sort-icon';
+                    icon.className = 'bi bi-chevron-up sort-icon';
                 }
 
                 // Apply sorting
-                sortPengeluaranData(column, newSort);
+                sortPengeluaranData(column);
             });
         });
     }
 
     // Sort Pengeluaran Data
     function sortPengeluaranData(column, direction) {
-        if (direction === 'none') {
-            renderPengeluaranTable(pengeluaranViewDataGlobal);
-            return;
-        }
 
         let filteredData = [...pengeluaranViewDataGlobal];
 
@@ -20644,8 +20965,8 @@
 
             // Handle null/undefined values
             if (aVal == null && bVal == null) return 0;
-            if (aVal == null) return direction === 'asc' ? 1 : -1;
-            if (bVal == null) return direction === 'asc' ? -1 : 1;
+            if (aVal == null) return 1 ;
+            if (bVal == null) return -1 ;
 
             // Special handling for nested objects
             if (column === 'nama_kategori') {
@@ -20660,24 +20981,22 @@
             if (column === 'tanggal') {
                 aVal = new Date(aVal).getTime();
                 bVal = new Date(bVal).getTime();
-                return direction === 'asc' ? aVal - bVal : bVal - aVal;
+                return aVal - bVal ;
             }
 
             // Special handling for numeric columns
             if (column === 'nominal') {
                 aVal = parseFloat(aVal) || 0;
                 bVal = parseFloat(bVal) || 0;
-                return direction === 'asc' ? aVal - bVal : bVal - aVal;
+                return aVal - bVal ;
             }
 
             // Convert to strings for comparison
             aVal = String(aVal).toLowerCase();
             bVal = String(bVal).toLowerCase();
 
-            if (direction === 'asc') {
+            {
                 return aVal.localeCompare(bVal);
-            } else {
-                return bVal.localeCompare(aVal);
             }
         });
 
@@ -20881,6 +21200,7 @@
                     const { data: pemasukanData, error: pemasukanError } = await supabase$1
                         .from('pemasukan')
                         .select('nominal')
+                        .range(0, 999999)
                         .eq('kategori_id', kategori.id);
 
                     if (pemasukanError) {
@@ -20893,6 +21213,7 @@
                     const { data: pengeluaranData, error: pengeluaranError } = await supabase$1
                         .from('pengeluaran')
                         .select('nominal')
+                        .range(0, 999999)
                         .eq('kategori_id', kategori.id);
 
                     if (pengeluaranError) {
@@ -20937,6 +21258,7 @@
                         const { data: pemasukanUntilPrevious, error: pemasukanPrevError } = await supabase$1
                             .from('pemasukan')
                             .select('nominal')
+                            .range(0, 999999)
                             .eq('kategori_id', kategori.id)
                             .gte('tanggal', earliestDate)
                             .lte('tanggal', latestDate);
@@ -20951,6 +21273,7 @@
                         const { data: pengeluaranUntilPrevious, error: pengeluaranPrevError } = await supabase$1
                             .from('pengeluaran')
                             .select('nominal')
+                            .range(0, 999999)
                             .eq('kategori_id', kategori.id)
                             .gte('tanggal', earliestDate)
                             .lte('tanggal', latestDate);
@@ -20977,9 +21300,10 @@
                         const yearStartDate = sortedPeriods[0].tanggal_awal;
                         const yearEndDate = sortedPeriods[sortedPeriods.length - 1].tanggal_akhir;
 
-                        const { data: pemasukanYearData, error: pemasukanYearError } = await supabase$1
+                         const { data: pemasukanYearData, error: pemasukanYearError } = await supabase$1
                             .from('pemasukan')
                             .select('nominal')
+                            .range(0, 999999)
                             .eq('kategori_id', kategori.id)
                             .gte('tanggal', yearStartDate)
                             .lte('tanggal', yearEndDate);
@@ -20991,9 +21315,10 @@
 
                         totalPemasukan = pemasukanYearData.reduce((sum, item) => sum + (item.nominal || 0), 0);
 
-                        const { data: pengeluaranYearData, error: pengeluaranYearError } = await supabase$1
+                         const { data: pengeluaranYearData, error: pengeluaranYearError } = await supabase$1
                             .from('pengeluaran')
                             .select('nominal')
+                            .range(0, 999999)
                             .eq('kategori_id', kategori.id)
                             .gte('tanggal', yearStartDate)
                             .lte('tanggal', yearEndDate);
@@ -21583,8 +21908,16 @@
                                         <td class="text-center"><span class="badge bg-primary">${item.jumlah_warga_bayar}</span></td>
                                         <td class="text-center"><span class="badge bg-secondary">${item.jumlah_periode_dibayar}</span></td>
                                         <td class="text-end text-info fw-bold">${formatCurrency$5(item.dau_terkumpul)}</td>
-                                        <td class="text-center"><span class="badge bg-success">${item.warga_lunas_ipl}</span></td>
-                                        <td class="text-center"><span class="badge bg-warning">${item.warga_belum_lunas_ipl}</span></td>
+                                        <td class="text-center">
+                                            ${item.warga_lunas_ipl > 0 ?
+                                                `<button class="btn btn-link text-decoration-none p-0" onclick="showRekapIplWargaDetails(${index}, 'lunas')"><span class="badge bg-success">${item.warga_lunas_ipl}</span></button>` :
+                                                `<span class="badge bg-success">${item.warga_lunas_ipl}</span>`}
+                                        </td>
+                                        <td class="text-center">
+                                            ${item.warga_belum_lunas_ipl > 0 ?
+                                                `<button class="btn btn-link text-decoration-none p-0" onclick="showRekapIplWargaDetails(${index}, 'belum_lunas')"><span class="badge bg-warning">${item.warga_belum_lunas_ipl}</span></button>` :
+                                                `<span class="badge bg-warning">${item.warga_belum_lunas_ipl}</span>`}
+                                        </td>
                                         <td class="text-center"><span class="badge bg-dark">${item.total_warga}</span></td>
                                         <td class="text-center"><span class="badge bg-light text-dark">${item.rumah_kosong}</span></td>
                                     </tr>
@@ -21690,6 +22023,7 @@
 
             return {
                 periode: period.nama_periode,
+                period_id: period.id,
                 pemasukan: pemasukan.total,
                 pengeluaran: pengeluaran.total,
                 selisih_kas,
@@ -21708,6 +22042,7 @@
             console.error('Error calculating period data:', error);
             return {
                 periode: period.nama_periode,
+                period_id: period.id,
                 pemasukan: 0,
                 pengeluaran: 0,
                 selisih_kas: 0,
@@ -22072,11 +22407,138 @@
         modal.show();
     }
 
+    // Show Rekap IPL Warga Details (Lunas or Belum Lunas)
+    async function showRekapIplWargaDetails(periodIndex, statusType) {
+        const periodData = rekapIplDataGlobal[periodIndex];
+        if (!periodData) {
+            showToast$1('Data periode tidak ditemukan', 'danger');
+            return;
+        }
+
+        // Remove existing modal if any
+        const existingModal = document.getElementById('rekapIplWargaDetailsModal');
+        if (existingModal) {
+            existingModal.remove();
+        }
+
+        // Show loading modal
+        const titleText = statusType === 'lunas' ? 'Lunas IPL' : 'Belum Lunas IPL';
+        const loadingHtml = `
+        <div class="modal fade" id="rekapIplWargaDetailsModal" tabindex="-1">
+            <div class="modal-dialog modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header bg-${statusType === 'lunas' ? 'success text-white' : 'warning text-dark'}">
+                        <h5 class="modal-title">Daftar Hunian ${titleText} - ${periodData.periode}</h5>
+                        <button type="button" class="btn-close ${statusType === 'lunas' ? 'btn-close-white' : ''}" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body text-center py-5">
+                        <div class="spinner-border text-${statusType === 'lunas' ? 'success' : 'warning'}" role="status"></div>
+                        <p class="mt-2 text-muted">Memuat data hunian...</p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+        document.body.insertAdjacentHTML('beforeend', loadingHtml);
+        const modal = new bootstrap.Modal(document.getElementById('rekapIplWargaDetailsModal'));
+        modal.show();
+
+        try {
+            const { data, error } = await supabase$1
+                .from('tagihan_ipl')
+                .select(`
+                id,
+                status,
+                nominal_tagihan,
+                sisa_tagihan,
+                total_pembayaran,
+                keterangan,
+                hunian:hunian_id (
+                    nomor_blok_rumah,
+                    status,
+                    penghuni_saat_ini:penghuni_saat_ini_id (
+                        nama_kepala_keluarga
+                    )
+                )
+            `)
+                .eq('periode_id', periodData.period_id);
+
+            if (error) throw error;
+
+            // Filter and ignore rumah kosong (nominal_tagihan === 30000)
+            const filteredData = statusType === 'lunas'
+                ? data.filter(item => item.status === 'lunas' && item.nominal_tagihan !== 30000)
+                : data.filter(item => item.status !== 'lunas' && item.nominal_tagihan !== 30000);
+
+            // Sort by block number
+            filteredData.sort((a, b) => {
+                const blockA = a.hunian?.nomor_blok_rumah || '';
+                const blockB = b.hunian?.nomor_blok_rumah || '';
+                return blockA.localeCompare(blockB, undefined, { numeric: true, sensitivity: 'base' });
+            });
+
+            // Update modal body
+            const modalBody = document.querySelector('#rekapIplWargaDetailsModal .modal-body');
+            if (modalBody) {
+                if (filteredData.length === 0) {
+                    modalBody.innerHTML = `<p class="text-center text-muted my-3">Tidak ada data hunian untuk kategori ini.</p>`;
+                } else {
+                    modalBody.className = "modal-body p-0"; // Remove padding for clean table layout
+                    modalBody.innerHTML = `
+                    <div class="table-responsive" style="max-height: 450px; overflow-y: auto;">
+                        <table class="table table-sm table-striped table-hover mb-0">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th class="px-3">No</th>
+                                    <th>Blok Rumah</th>
+                                    <th>Nama Kepala Keluarga</th>
+                                    <th>Status Rumah</th>
+                                    <th class="text-end">Tagihan</th>
+                                    <th class="text-end">Terbayar</th>
+                                    <th class="px-3">Keterangan</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${filteredData.map((item, idx) => `
+                                    <tr>
+                                        <td class="px-3">${idx + 1}</td>
+                                        <td class="fw-bold text-primary">${item.hunian?.nomor_blok_rumah || '-'}</td>
+                                        <td>${item.hunian?.penghuni_saat_ini?.nama_kepala_keluarga || '<span class="text-muted italic">Tidak berpenghuni</span>'}</td>
+                                        <td>
+                                            <span class="badge bg-${item.hunian?.status === 'berpenghuni' ? 'info text-dark' : 'secondary'}">
+                                                ${item.hunian?.status || '-'}
+                                            </span>
+                                        </td>
+                                        <td class="text-end fw-bold">${formatCurrency$5(item.nominal_tagihan)}</td>
+                                        <td class="text-end text-success fw-bold">${formatCurrency$5(item.total_pembayaran || 0)}</td>
+                                        <td class="px-3"><small class="text-muted">${item.keterangan || '-'}</small></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+                }
+            }
+        } catch (err) {
+            console.error('Error fetching resident detail list:', err);
+            const modalBody = document.querySelector('#rekapIplWargaDetailsModal .modal-body');
+            if (modalBody) {
+                modalBody.innerHTML = `<div class="alert alert-danger m-3" role="alert">Error memuat data: ${err.message || err}</div>`;
+            }
+        }
+    }
+
     // Backward compatibility for global window functions
     window.loadViewRekapIPL = loadViewRekapIPL;
     window.refreshViewRekapIPL = refreshViewRekapIPL;
     window.showRekapIplPemasukanDetails = showRekapIplPemasukanDetails;
     window.showRekapIplPengeluaranDetails = showRekapIplPengeluaranDetails;
+    window.showRekapIplWargaDetails = showRekapIplWargaDetails;
 
     // Halaman Administrasi per Hunian
     // Menampilkan riwayat tagihan IPL dan Air per hunian dalam bentuk card
@@ -22275,6 +22737,7 @@
                             <div class="col-md-2">
                                 <label for="hunian-admin-items-per-page" class="form-label">Per Halaman:</label>
                                 <select class="form-select" id="hunian-admin-items-per-page">
+                                            <option value="all">Semua</option>
                                     <option value="5">5</option>
                                     <option value="10" selected>10</option>
                                     <option value="25">25</option>
@@ -22395,9 +22858,10 @@
         }
 
         // Pagination
-        const totalPages = Math.ceil(filteredData.length / itemsPerPage);
-        const startIndex = (currentPage - 1) * itemsPerPage;
-        const endIndex = startIndex + itemsPerPage;
+        const effectiveItemsPerPage = itemsPerPage === Infinity ? filteredData.length : itemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(filteredData.length / effectiveItemsPerPage));
+        const startIndex = (currentPage - 1) * effectiveItemsPerPage;
+        const endIndex = Math.min(startIndex + effectiveItemsPerPage, filteredData.length);
         const paginatedData = filteredData.slice(startIndex, endIndex);
 
         // Fetch bills for paginated data if not already loaded
@@ -22658,7 +23122,7 @@
         });
 
         document.getElementById('hunian-admin-items-per-page').addEventListener('change', () => {
-            itemsPerPage = parseInt(document.getElementById('hunian-admin-items-per-page').value);
+            itemsPerPage = resolveItemsPerPage(document.getElementById('hunian-admin-items-per-page')?.value || '10', 10);
             currentPage = 1;
             renderHunianAdminCards();
         });
@@ -27255,6 +27719,7 @@
                                     <div class="col-md-2">
                                         <label for="hunian-items-per-page" class="form-label">Per Halaman:</label>
                                         <select class="form-select" id="hunian-items-per-page">
+                                            <option value="all">Semua</option>
                                             <option value="5">5</option>
                                             <option value="10" selected>10</option>
                                             <option value="25">25</option>
@@ -27579,6 +28044,7 @@
                                     <div class="col-md-1">
                                         <label for="dana_titipan-items-per-page" class="form-label">Per Halaman:</label>
                                         <select class="form-select" id="dana_titipan-items-per-page">
+                                            <option value="all">Semua</option>
                                             <option value="5">5</option>
                                             <option value="10" selected>10</option>
                                             <option value="25">25</option>
@@ -27650,6 +28116,7 @@
                                     <div class="col-md-1">
                                         <label for="pengeluaran-items-per-page" class="form-label">Per Halaman:</label>
                                         <select class="form-select" id="pengeluaran-items-per-page">
+                                            <option value="all">Semua</option>
                                             <option value="5">5</option>
                                             <option value="10" selected>10</option>
                                             <option value="25">25</option>
@@ -27714,6 +28181,7 @@
                                     <div class="col-md-1">
                                         <label for="pemasukan-items-per-page" class="form-label">Per Halaman:</label>
                                         <select class="form-select" id="pemasukan-items-per-page">
+                                            <option value="all">Semua</option>
                                             <option value="5">5</option>
                                             <option value="10" selected>10</option>
                                             <option value="25">25</option>
@@ -27849,6 +28317,7 @@
                                         <div class="col-md-2">
                                             <label for="ipl-bills-items-per-page" class="form-label">Per Halaman:</label>
                                             <select class="form-select" id="ipl-bills-items-per-page">
+                                            <option value="all">Semua</option>
                                                 <option value="5">5</option>
                                                 <option value="10" selected>10</option>
                                                 <option value="25">25</option>
@@ -28870,7 +29339,7 @@
 
         const tableHtml = createIplBillsTableHtml(paginatedData);
         const paginationHtml = renderIplBillsPagination(iplBillsCurrentPage,
-            Math.ceil(dataToDisplay.length / iplBillsItemsPerPage), dataToDisplay.length);
+            Math.ceil(dataToDisplay.length / (iplBillsItemsPerPage === Infinity ? dataToDisplay.length : iplBillsItemsPerPage)), dataToDisplay.length, iplBillsItemsPerPage);
 
         const tableContainer = document.getElementById('ipl-bills-table-container');
         if (tableContainer) {
@@ -28900,7 +29369,8 @@
     `;
 
         if (data.length > 0) {
-            const startIndex = (iplBillsCurrentPage - 1) * iplBillsItemsPerPage;
+            const effectiveItemsPerPage = iplBillsItemsPerPage === Infinity ? data.length : iplBillsItemsPerPage;
+            const startIndex = (iplBillsCurrentPage - 1) * effectiveItemsPerPage;
             data.forEach((bill, index) => {
                 const globalIndex = startIndex + index + 1;
                 const statusBadge = getStatusBadge(bill.status);
@@ -28951,11 +29421,12 @@
     }
 
     // Render pagination
-    function renderIplBillsPagination(currentPage, totalPages, totalItems) {
+    function renderIplBillsPagination(currentPage, totalPages, totalItems, itemsPerPage) {
         if (totalPages <= 1) return '';
 
-        const startItem = ((currentPage - 1) * iplBillsItemsPerPage) + 1;
-        const endItem = Math.min(currentPage * iplBillsItemsPerPage, totalItems);
+        const effectiveItemsPerPage = itemsPerPage === Infinity ? totalItems : itemsPerPage;
+        const startItem = ((currentPage - 1) * effectiveItemsPerPage) + 1;
+        const endItem = Math.min(currentPage * effectiveItemsPerPage, totalItems);
 
         let paginationHtml = `
         <div class="d-flex justify-content-between align-items-center mt-3">
@@ -29036,7 +29507,7 @@
         // Items per page
         if (itemsPerPageSelect) {
             itemsPerPageSelect.addEventListener('change', () => {
-                iplBillsItemsPerPage = parseInt(itemsPerPageSelect.value);
+                iplBillsItemsPerPage = resolveItemsPerPage(itemsPerPageSelect.value, 10);
                 iplBillsCurrentPage = 1;
                 displayIplBillsTable();
             });
@@ -29200,7 +29671,8 @@
     // Change page
     function changeIplBillsPage(page) {
         const dataToPaginate = iplBillsFilteredData || iplBillsData;
-        const totalPages = Math.ceil(dataToPaginate.length / iplBillsItemsPerPage);
+        const effectiveItemsPerPage = iplBillsItemsPerPage === Infinity ? dataToPaginate.length : iplBillsItemsPerPage;
+        const totalPages = Math.max(1, Math.ceil(dataToPaginate.length / effectiveItemsPerPage));
 
         if (page < 1 || page > totalPages) return;
 
@@ -29701,7 +30173,7 @@
         }
 
         // Use custom confirmation dialog instead of browser's confirm
-        const confirmed = await showConfirm$5(`Apakah Anda yakin ingin menghapus tagihan IPL untuk rumah ${bill.hunian?.nomor_blok_rumah || 'Unknown'} periode ${bill.periode?.nama_periode || 'Unknown'}?`);
+        const confirmed = await showConfirm$4(`Apakah Anda yakin ingin menghapus tagihan IPL untuk rumah ${bill.hunian?.nomor_blok_rumah || 'Unknown'} periode ${bill.periode?.nama_periode || 'Unknown'}?`);
 
         if (!confirmed) {
             return;

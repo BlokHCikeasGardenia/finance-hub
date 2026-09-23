@@ -107,11 +107,29 @@ async function generateMeteranAirBilling(hunianData, periodeId, options = {}) {
             // Check if bill already exists for this household and period
             const existingBill = await checkExistingMeteranAirBilling(hunian.id, periodeId);
             if (existingBill) {
-                results.push({
-                    type: 'skipped',
-                    message: `Tagihan sudah ada untuk ${hunian.nomor_blok_rumah} periode ${periode.nama_periode}`,
-                    hunian: hunian.nomor_blok_rumah
-                });
+                // Option C (hybrid): allow revision of unpaid bills when updateExisting is enabled
+                const readingChanged = hunian.currentReading != null &&
+                    Number(hunian.currentReading) !== Number(existingBill.meteran_periode_ini);
+
+                if (options.updateExisting && readingChanged) {
+                    if (existingBill.status === 'lunas') {
+                        // Paid bills are locked in bulk mode - must be edited via the management page
+                        results.push({
+                            type: 'skipped',
+                            message: `${hunian.nomor_blok_rumah} dilewati: tagihan sudah LUNAS, angka tidak bisa direvisi di halaman bulk`,
+                            hunian: hunian.nomor_blok_rumah
+                        });
+                    } else {
+                        const updateResult = await updateExistingMeteranAirReading(existingBill, hunian, periode, hunian.currentReading);
+                        results.push(updateResult);
+                    }
+                } else {
+                    results.push({
+                        type: 'skipped',
+                        message: `Tagihan sudah ada untuk ${hunian.nomor_blok_rumah} periode ${periode.nama_periode}`,
+                        hunian: hunian.nomor_blok_rumah
+                    });
+                }
                 continue;
             }
 
@@ -541,8 +559,7 @@ async function getMeteranAirBillingForPeriod(periodeId) {
             .select(`
                 *,
                 hunian:hunian_id (nomor_blok_rumah),
-                penghuni:penghuni_id (nama_kepala_keluarga),
-                lorong:lorong_id (nama_lorong)
+                penghuni:penghuni_id (nama_kepala_keluarga)
             `)
             .eq('periode_id', periodeId)
             .order('status', { ascending: true });
@@ -551,8 +568,22 @@ async function getMeteranAirBillingForPeriod(periodeId) {
 
         return { success: true, data: data || [] };
     } catch (error) {
-        console.error('Error getting meteran air billing for period:', error);
-        return { success: false, message: error.message };
+        // Fallback: retry with minimal select so the query still works if a relation is missing
+        console.warn('⚠️ getMeteranAirBillingForPeriod: joined query failed, falling back to minimal select:', error.message);
+        try {
+            const { data, error: minimalError } = await supabase
+                .from('meteran_air_billing')
+                .select('*')
+                .eq('periode_id', periodeId)
+                .order('status', { ascending: true });
+
+            if (minimalError) throw minimalError;
+
+            return { success: true, data: data || [], minimal: true };
+        } catch (fallbackError) {
+            console.error('Error getting meteran air billing for period:', fallbackError);
+            return { success: false, message: fallbackError.message };
+        }
     }
 }
 
@@ -606,20 +637,125 @@ function formatBillNotes(edgeCaseResult) {
 }
 
 // Check if billing record already exists for household and period
+// Returns the existing record (or null) so callers can inspect / update it
 async function checkExistingMeteranAirBilling(hunianId, periodeId) {
     try {
         const { data, error } = await supabase
             .from('meteran_air_billing')
-            .select('id')
+            .select(`
+                id,
+                hunian_id,
+                periode_id,
+                meteran_periode_ini,
+                meteran_periode_sebelumnya,
+                pemakaian_m3,
+                tarif_per_kubik,
+                nominal_tagihan,
+                total_pembayaran,
+                sisa_tagihan,
+                status,
+                keterangan,
+                billing_type
+            `)
             .eq('hunian_id', hunianId)
             .eq('periode_id', periodeId)
             .limit(1);
 
         if (error) throw error;
-        return data && data.length > 0;
+        return data && data.length > 0 ? data[0] : null;
     } catch (error) {
         console.error('Error checking existing meteran air billing:', error);
-        return false;
+        return null;
+    }
+}
+
+// Get all existing meteran air records for a period (lightweight, for bulk input page)
+async function getExistingMeteranAirByPeriod(periodeId) {
+    try {
+        const { data, error } = await supabase
+            .from('meteran_air_billing')
+            .select(`
+                id,
+                hunian_id,
+                meteran_periode_ini,
+                meteran_periode_sebelumnya,
+                pemakaian_m3,
+                nominal_tagihan,
+                status
+            `)
+            .eq('periode_id', periodeId);
+
+        if (error) throw error;
+
+        return { success: true, data: data || [] };
+    } catch (error) {
+        console.error('Error getting existing meteran air by period:', error);
+        return { success: false, message: error.message, data: [] };
+    }
+}
+
+// Update an existing meteran air reading (revision) and recalculate the bill
+// Preserves payment data: sisa_tagihan & status are recalculated from total_pembayaran
+async function updateExistingMeteranAirReading(existingBill, hunian, periode, newReading) {
+    try {
+        const previousReading = Number(existingBill.meteran_periode_sebelumnya) || 0;
+        const usage = Math.max(0, Number(newReading) - previousReading);
+
+        // Keep the tariff the bill was originally based on; fallback to current tariff if missing
+        let tarif = Number(existingBill.tarif_per_kubik);
+        if (!tarif || tarif <= 0) {
+            const { success: tariffSuccess, data: tariff } = await getTarifAirForDate(periode.tanggal_awal);
+            tarif = tariffSuccess && tariff ? Number(tariff.harga_per_kubik) : 0;
+        }
+
+        const nominal = usage * tarif;
+        const totalPaid = Number(existingBill.total_pembayaran) || 0;
+        const sisa = Math.max(0, nominal - totalPaid);
+
+        // Recalculate status from payments already made
+        let status = 'belum_bayar';
+        if (totalPaid > 0 && sisa <= 0) {
+            status = 'lunas';
+        } else if (totalPaid > 0) {
+            status = 'sebagian';
+        }
+
+        // Audit trail note
+        const revisionNote = `Angka meteran direvisi dari ${existingBill.meteran_periode_ini} ke ${newReading} pada ${new Date().toISOString().split('T')[0]}`;
+        const keterangan = existingBill.keterangan ? `${existingBill.keterangan} | ${revisionNote}` : revisionNote;
+
+        const result = await updateRecord('meteran_air_billing', existingBill.id, {
+            meteran_periode_ini: newReading,
+            meteran_periode_sebelumnya: previousReading,
+            pemakaian_m3: usage,
+            tarif_per_kubik: tarif,
+            nominal_tagihan: nominal,
+            sisa_tagihan: sisa,
+            status: status,
+            keterangan: keterangan
+        }, 'Meteran Air Billing');
+
+        if (result.success) {
+            return {
+                type: 'updated',
+                data: result.data,
+                hunian: hunian.nomor_blok_rumah,
+                message: `${hunian.nomor_blok_rumah} diperbarui: ${existingBill.meteran_periode_ini} -> ${newReading} m³ (pemakaian ${usage} m³, tagihan Rp ${nominal.toLocaleString('id-ID')})`
+            };
+        }
+
+        return {
+            type: 'error',
+            hunian: hunian.nomor_blok_rumah,
+            message: `Gagal memperbarui tagihan ${hunian.nomor_blok_rumah}: ${result.message}`
+        };
+    } catch (error) {
+        console.error('Error updating existing meteran air reading:', error);
+        return {
+            type: 'error',
+            hunian: hunian.nomor_blok_rumah,
+            message: `Gagal memperbarui tagihan ${hunian.nomor_blok_rumah}: ${error.message}`
+        };
     }
 }
 
@@ -661,6 +797,7 @@ export {
     allocatePaymentToMeteranAirBilling,
     getOutstandingMeteranAirBillingByHunian,
     getMeteranAirBillingForPeriod,
+    getExistingMeteranAirByPeriod,
     confirmDeleteMeteranAirBilling,
     getMostRecentPenghuniFromBilling
 };

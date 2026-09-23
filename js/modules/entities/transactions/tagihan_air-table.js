@@ -3,8 +3,8 @@
 // Similar to IPL table but for meter readings instead of billing types
 
 import { supabase } from '../../config.js';
-import { showToast, formatCurrency } from '../../utils.js';
-import { generateMeteranAirBilling } from './meteran_air_billing-data.js';
+import { showToast, formatCurrency, showConfirm } from '../../utils.js';
+import { generateMeteranAirBilling, getExistingMeteranAirByPeriod } from './meteran_air_billing-data.js';
 import { getTarifAirForDate } from '../../entities/master/tarif_air-data.js';
 import { loadHunian } from '../master/hunian.js';
 
@@ -12,6 +12,8 @@ import { loadHunian } from '../master/hunian.js';
 let currentPeriodeId = null;
 let currentHunianData = [];
 let currentPeriodeData = null;
+// Map of hunian_id -> existing meteran air record for the currently loaded period
+let existingMeteranData = new Map();
 
 // Load bulk meter reading input for a period
 async function loadTagihanAirInput(periodeId) {
@@ -40,7 +42,31 @@ async function loadTagihanAirInput(periodeId) {
 
         currentHunianData = waterCustomers;
 
-        // Display the input table
+        // Check which households already have meter readings for this period (Option C: editable)
+        existingMeteranData = new Map();
+        let existingCount = 0;
+        const existingResult = await getExistingMeteranAirByPeriod(periodeId);
+        if (existingResult.success && Array.isArray(existingResult.data)) {
+            existingCount = existingResult.data.length;
+            existingResult.data.forEach(record => {
+                if (record.hunian_id) {
+                    existingMeteranData.set(record.hunian_id, record);
+                }
+            });
+        } else {
+            // Never fail silently — warn that the duplicate check could not run
+            console.error('Gagal memuat data meteran yang sudah ada:', existingResult.message);
+            showToast('Peringatan: gagal memuat data meteran yang sudah ada pada periode ini. Pengecekan input ganda mungkin tidak akurat.', 'warning');
+        }
+
+        if (existingCount > 0) {
+            showToast(
+                `${existingCount} hunian sudah mempunyai data meteran pada periode ini. Angkanya ditampilkan dan masih bisa direvisi (kecuali tagihan yang sudah lunas).`,
+                'info'
+            );
+        }
+
+        // Display the input table (with existing readings prefilled & editable)
         displayTagihanAirInputTable(waterCustomers, periode);
 
     } catch (error) {
@@ -70,6 +96,13 @@ function displayTagihanAirInputTable(hunianData, periode) {
                 <div class="alert alert-info">
                     <strong>Petunjuk:</strong> Masukkan angka meteran air bulan ini untuk setiap rumah.
                     Sistem akan otomatis menghitung pemakaian dan tagihan berdasarkan tarif air aktif.
+                    ${existingMeteranData.size > 0 ? `
+                        <br><strong>Catatan:</strong>
+                        <span class="badge bg-warning text-dark">Sudah ada</span>
+                        = hunian sudah mempunyai data meteran pada periode ini (angkanya ditampilkan dan masih bisa direvisi, tagihan dihitung ulang saat generate).
+                        <span class="badge bg-secondary">Lunas</span>
+                        = tagihan sudah lunas, angka terkunci — revisi hanya bisa lewat menu Meteran Air Billing.
+                    ` : ''}
                 </div>
 
                 <div class="card">
@@ -116,15 +149,24 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                     </tr>
                 </thead>
                 <tbody>
-                    ${hunianData.map((hunian, index) => `
-                        <tr data-hunian-id="${hunian.id}">
+                    ${hunianData.map((hunian, index) => {
+                        const existing = existingMeteranData.get(hunian.id);
+                        const isLocked = existing && existing.status === 'lunas';
+                        return `
+                        <tr data-hunian-id="${hunian.id}" class="${existing ? (isLocked ? 'table-secondary' : 'table-warning') : ''}">
                             <td>${index + 1}</td>
-                            <td>${hunian.nomor_blok_rumah}</td>
+                            <td>
+                                ${hunian.nomor_blok_rumah}
+                                ${existing ? (isLocked
+                                    ? '<br><span class="badge bg-secondary" title="Tagihan sudah lunas - angka terkunci">Lunas</span>'
+                                    : '<br><span class="badge bg-warning text-dark" title="Sudah ada data meteran - angka bisa direvisi">Sudah ada</span>')
+                                : ''}
+                            </td>
                             <td>${hunian.penghuni_saat_ini?.nama_kepala_keluarga || '-'}</td>
                             <td>${hunian.lorong?.nama_lorong || '-'}</td>
                             <td>
                                 <span class="previous-reading" data-hunian-id="${hunian.id}">
-                                    ${getPreviousReadingText(hunian.id)}
+                                    ${existing && existing.meteran_periode_sebelumnya != null ? existing.meteran_periode_sebelumnya : getPreviousReadingText(hunian.id)}
                                 </span>
                             </td>
                             <td>
@@ -133,21 +175,27 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                                        data-hunian-id="${hunian.id}"
                                        placeholder="0"
                                        min="0"
-                                       step="0.01">
+                                       step="0.01"
+                                       value="${existing ? existing.meteran_periode_ini : ''}"
+                                       ${isLocked ? 'disabled title="Tagihan sudah lunas - angka terkunci"' : ''}>
                             </td>
                             <td>
-                                <span class="usage-preview" data-hunian-id="${hunian.id}">0 m³</span>
+                                <span class="usage-preview" data-hunian-id="${hunian.id}">${existing ? (existing.pemakaian_m3 ?? 0) + ' m³' : '0 m³'}</span>
                             </td>
                             <td>
-                                <span class="billing-preview" data-hunian-id="${hunian.id}">0</span>
+                                <span class="billing-preview" data-hunian-id="${hunian.id}">${existing ? formatCurrency(existing.nominal_tagihan || 0) : '0'}</span>
                             </td>
                             <td>
                                 <span class="status-indicator" data-hunian-id="${hunian.id}">
-                                    <small class="text-muted">-</small>
+                                    ${existing
+                                        ? (isLocked
+                                            ? '<small class="text-secondary"><i class="bi bi-lock"></i> Lunas</small>'
+                                            : '<small class="text-warning"><i class="bi bi-pencil"></i> Sudah ada</small>')
+                                        : '<small class="text-muted">-</small>'}
                                 </span>
                             </td>
                         </tr>
-                    `).join('')}
+                    `;}).join('')}
                 </tbody>
             </table>
         </div>
@@ -158,7 +206,13 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                     <div class="card">
                         <div class="card-body">
                             <h6>Summary:</h6>
-                            <p id="air-summary">Total rumah: ${hunianData.length}</p>
+                            <p id="air-summary">
+                                Total rumah: ${hunianData.length}
+                                ${existingMeteranData.size > 0 ? `
+                                    <br>Sudah ada data: ${hunianData.filter(h => existingMeteranData.has(h.id)).length} (angka bisa direvisi)<br>
+                                    Belum ada data: ${hunianData.filter(h => !existingMeteranData.has(h.id)).length}
+                                ` : ''}
+                            </p>
                         </div>
                     </div>
                 </div>
@@ -348,6 +402,21 @@ async function generateTagihanAirForCurrentPeriode() {
         return;
     }
 
+    // Count how many existing readings will be revised (Option C: unpaid bills only)
+    const revisionCount = billingData.filter(b => {
+        const existing = existingMeteranData.get(b.id);
+        return existing && existing.status !== 'lunas' &&
+            Number(b.currentReading) !== Number(existing.meteran_periode_ini);
+    }).length;
+
+    // Ask for confirmation before revising existing readings
+    if (revisionCount > 0) {
+        const confirmed = await showConfirm(
+            `${revisionCount} angka meteran sudah ada dan akan direvisi (tagihan dihitung ulang otomatis). Lanjutkan generate?`
+        );
+        if (!confirmed) return;
+    }
+
     // Show loading
     const generateBtn = document.querySelector('button[onclick="generateTagihanAirForCurrentPeriode()"]');
     const originalText = generateBtn.innerHTML;
@@ -356,17 +425,20 @@ async function generateTagihanAirForCurrentPeriode() {
 
     try {
         const result = await generateMeteranAirBilling(billingData, currentPeriodeId, {
-            useInputData: true // Flag to use currentReading from hunian data
+            useInputData: true, // Flag to use currentReading from hunian data
+            updateExisting: true // Allow revision of existing (unpaid) readings
         });
 
         if (result.success) {
             // Analyze results to provide detailed feedback
             const successCount = result.data.filter(r => r.type === 'bill' || r.type === 'baseline').length;
+            const updatedCount = result.data.filter(r => r.type === 'updated').length;
             const skippedCount = result.data.filter(r => r.type === 'skipped').length;
             const errorCount = result.data.filter(r => r.type === 'error').length;
 
             let message = `Generate selesai: ${successCount} berhasil`;
-            if (skippedCount > 0) message += `, ${skippedCount} di-skip (sudah ada tagihan)`;
+            if (updatedCount > 0) message += `, ${updatedCount} diperbarui`;
+            if (skippedCount > 0) message += `, ${skippedCount} di-skip (sudah ada)`;
             if (errorCount > 0) message += `, ${errorCount} error`;
 
             // Show detailed results for debugging
@@ -476,6 +548,10 @@ function updateStatusIndicators(results, inputMapping) {
             case 'baseline':
                 statusHtml = '<small class="text-info"><i class="bi bi-info-circle"></i> Baseline</small>';
                 rowClass = 'table-info';
+                break;
+            case 'updated':
+                statusHtml = '<small class="text-success"><i class="bi bi-arrow-repeat"></i> Diperbarui</small>';
+                rowClass = 'table-success';
                 break;
             case 'skipped':
                 statusHtml = '<small class="text-warning"><i class="bi bi-dash-circle"></i> Sudah ada</small>';

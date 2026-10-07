@@ -11,6 +11,8 @@ import { loadViewPengeluaran } from './reports/pengeluaran.js';
 import { loadViewRingkasan } from './reports/ringkasan.js';
 import { loadViewRekap } from './reports/rekap.js';
 import { loadViewRekapIPL } from './reports/rekap-ipl.js';
+import { loadViewPapanIPL } from './reports/papan-ipl.js';
+import { loadViewPapanAir } from './reports/papan-air.js';
 import { loadViewHunianAdministrasi } from './hunian-administrasi.js';
 
 // Load Views Section
@@ -131,6 +133,30 @@ async function loadViewsSection() {
                         </div>
                     </div>
                     <div class="col-md-4">
+                        <div class="card h-100">
+                            <div class="card-body text-center py-2 px-2 py-md-3 px-md-3">
+                                <i class="bi bi-grid-3x3-gap-fill fs-2 text-primary mb-2 mb-md-3"></i>
+                                <h5 class="card-title fs-6 fs-md-5">Papan Bayar IPL</h5>
+                                <p class="card-text small mb-2">Status Bayar per Rumah per Bulan</p>
+                                <button class="btn btn-primary btn-sm" onclick="loadViewPapanIPL()">
+                                    <i class="bi bi-eye"></i> Lihat
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card h-100">
+                            <div class="card-body text-center py-2 px-2 py-md-3 px-md-3">
+                                <i class="bi bi-grid-3x3-gap-fill fs-2 text-info mb-2 mb-md-3"></i>
+                                <h5 class="card-title fs-6 fs-md-5">Papan Bayar Air</h5>
+                                <p class="card-text small mb-2">Status Bayar per Rumah per Bulan</p>
+                                <button class="btn btn-info btn-sm" onclick="loadViewPapanAir()">
+                                    <i class="bi bi-eye"></i> Lihat
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
                         <div class="card h-100 border-primary">
                             <div class="card-body text-center py-2 px-2 py-md-3 px-md-3">
                                 <i class="bi bi-bar-chart-fill fs-2 text-primary mb-2 mb-md-3"></i>
@@ -245,4 +271,6 @@ window.loadViewRingkasan = loadViewRingkasan;
 window.loadViewRekap = loadViewRekap;
 window.loadViewRekapIPL = loadViewRekapIPL;
 window.loadViewHunianAdministrasi = loadViewHunianAdministrasi;
+window.loadViewPapanIPL = loadViewPapanIPL;
+window.loadViewPapanAir = loadViewPapanAir;
 

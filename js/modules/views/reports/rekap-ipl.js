@@ -3,6 +3,27 @@
 
 import { supabase } from '../../config.js';
 import { showToast, formatCurrency, renderPagination, debounce } from '../../utils.js';
+import { loadNominalIplKosong, isIplKosongBill } from '../../utils/ipl-kosong.js';
+
+// Nominal IPL_RUMAH_KOSONG bersifat historis, jadi dimuat sekali lalu dipakai ulang
+// di seluruh file ini. Rekap IPL tidak boleh memakai angka 30000 manual: begitu
+// tarif rumah kosong berubah, angka itu akan diam-diam salah di sini sementara
+// Papan IPL sudah benar. Sama-sama lewat helper utils/ipl-kosong.js.
+let iplKosongNominals = new Set();
+let iplKosongNominalsLoaded = false;
+
+async function ensureIplKosongNominals() {
+    if (!iplKosongNominalsLoaded) {
+        iplKosongNominals = await loadNominalIplKosong();
+        iplKosongNominalsLoaded = true;
+    }
+    return iplKosongNominals;
+}
+
+// Tagihan rumah kosong tidak ikut dihitung sebagai warga yang wajib bayar IPL.
+function isKosongIplBill(item) {
+    return isIplKosongBill(item, iplKosongNominals);
+}
 
 // Global state for Rekap IPL
 let rekapIplDataGlobal = [];
@@ -423,9 +444,12 @@ async function calculateWargaStatus(period) {
 
     if (error) throw error;
 
-    const lunas = data.filter(item => item.status === 'lunas' && item.nominal_tagihan !== 30000).length;
-    const belum_lunas = data.filter(item => item.status !== 'lunas' && item.nominal_tagihan !== 30000).length;
-    const total = data.filter(item => item.nominal_tagihan !== 30000).length;
+    await ensureIplKosongNominals();
+
+    const biller = data.filter(item => !isKosongIplBill(item));
+    const lunas = biller.filter(item => item.status === 'lunas').length;
+    const belum_lunas = biller.filter(item => item.status !== 'lunas').length;
+    const total = biller.length;
 
     return { lunas, belum_lunas, total };
 }
@@ -796,10 +820,13 @@ async function showRekapIplWargaDetails(periodIndex, statusType) {
 
         if (error) throw error;
 
-        // Filter and ignore rumah kosong (nominal_tagihan === 30000)
-        const filteredData = statusType === 'lunas'
-            ? data.filter(item => item.status === 'lunas' && item.nominal_tagihan !== 30000)
-            : data.filter(item => item.status !== 'lunas' && item.nominal_tagihan !== 30000);
+        await ensureIplKosongNominals();
+
+        // Rumah kosong (IPL_RUMAH_KOSONG) tidak masuk daftar warga, sama seperti
+        // hitungan calculateWargaStatus() di atas.
+        const filteredData = data
+            .filter(item => !isKosongIplBill(item))
+            .filter(item => (statusType === 'lunas' ? item.status === 'lunas' : item.status !== 'lunas'));
 
         // Sort by block number
         filteredData.sort((a, b) => {

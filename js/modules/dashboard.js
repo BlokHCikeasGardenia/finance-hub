@@ -4,6 +4,20 @@
 import { supabase } from './config.js';
 import { formatCurrency } from './utils.js';
 import { calculateTotalSaldo } from './utils/balance-calculations.js';
+import { loadNominalIplKosong, isIplKosongBill } from './utils/ipl-kosong.js';
+
+// Nominal IPL_RUMAH_KOSONG dimuat sekali lalu dipakai ulang, supaya badge
+// "Perlu Perhatian" tidak menghitung tagihan rumah kosong sebagai tunggakan
+// IPL. Deteksi ini historis (lewat utils/ipl-kosong.js), bukan berdasarkan
+// status hunian saat ini - otherwise hasilnya beda dari Papan IPL dan Rekap IPL.
+let dashboardKosongNominals = null;
+
+async function ensureDashboardKosongNominals() {
+    if (!dashboardKosongNominals) {
+        dashboardKosongNominals = await loadNominalIplKosong();
+    }
+    return dashboardKosongNominals;
+}
 
 // Dashboard functions
 async function loadDashboard() {
@@ -151,16 +165,21 @@ async function getTotalPenghuni() {
 async function getPerluPerhatianAdministrasi() {
     try {
         // Get IPL bills that are NOT YET PAID (sisa_tagihan > 0)
+        const kosongNominals = await ensureDashboardKosongNominals();
         const { data: iplBills, error: iplBillsError } = await supabase
             .from('tagihan_ipl')
-            .select('hunian_id, periode_id')
+            .select('hunian_id, periode_id, nominal_tagihan, tarif_per_bulan')
             .gt('sisa_tagihan', 0);
 
         if (iplBillsError) throw iplBillsError;
 
-        // Group IPL bills by household and count unique unpaid periods
+        // Group IPL bills by household and count unique unpaid periods.
+        // Tagihan IPL_RUMAH_KOSONG tidak ikut dihitung: rumah kosong tidak
+        // ditagih seperti warga, jadi tidak boleh menaikkan badge ini.
         const iplBillsMap = new Map();
         iplBills.forEach(bill => {
+            if (isIplKosongBill(bill, kosongNominals)) return;
+
             const hunianId = bill.hunian_id;
             if (!iplBillsMap.has(hunianId)) {
                 iplBillsMap.set(hunianId, new Set());
@@ -227,16 +246,21 @@ async function getPerluPerhatianAdministrasi() {
 async function getPerluPerhatianDetail() {
     try {
         // Get IPL bills that are NOT YET PAID (sisa_tagihan > 0)
+        const kosongNominals = await ensureDashboardKosongNominals();
         const { data: iplBills, error: iplBillsError } = await supabase
             .from('tagihan_ipl')
-            .select('hunian_id, periode_id, sisa_tagihan')
+            .select('hunian_id, periode_id, sisa_tagihan, nominal_tagihan, tarif_per_bulan')
             .gt('sisa_tagihan', 0);
 
         if (iplBillsError) throw iplBillsError;
 
-        // Group IPL bills by household and count unique unpaid periods
+        // Group IPL bills by household and count unique unpaid periods.
+        // Sama seperti getPerluPerhatianAdministrasi(), tagihan rumah kosong
+        // dikeluarkan supaya badge dan daftar detailnya tidak berbeda.
         const iplBillsMap = new Map();
         iplBills.forEach(bill => {
+            if (isIplKosongBill(bill, kosongNominals)) return;
+
             const hunianId = bill.hunian_id;
             if (!iplBillsMap.has(hunianId)) {
                 iplBillsMap.set(hunianId, { periods: new Set(), totalOutstanding: 0 });

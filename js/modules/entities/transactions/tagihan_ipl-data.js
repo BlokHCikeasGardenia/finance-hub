@@ -362,8 +362,17 @@ async function allocatePaymentToSpecificTagihanIpl(pemasukanId, tagihanIplId, no
     }
 }
 
-// Allocate payment to outstanding IPL bills with automatic category assignment
-async function allocatePaymentToTagihanIpl(pemasukanId, nominalPembayaran) {
+// Allocate payment to outstanding IPL bills with automatic category assignment.
+//
+// When `periodeIds` is supplied, allocation is restricted to the bills of those
+// periods only. This is essential for partial payments: a 60k payment recorded
+// against Januari 2026 must never leak into the Februari 2026 bill.
+//
+// When `periodeIds` is omitted/empty, behavior is unchanged: all outstanding
+// bills for the household are considered (oldest first, FIFO). This preserves
+// backward compatibility for callers that do not select a period
+// (e.g. dana titipan, legacy payment flows).
+async function allocatePaymentToTagihanIpl(pemasukanId, nominalPembayaran, periodeIds = []) {
     try {
         // Get payment details
         const { data: pemasukan, error: pemasukanError } = await supabase
@@ -377,17 +386,37 @@ async function allocatePaymentToTagihanIpl(pemasukanId, nominalPembayaran) {
         // Use the payment date from the pemasukan record (selected in form)
         const paymentDate = pemasukan.tanggal;
 
-        // Get outstanding IPL bills for this household (oldest first)
-        const { data: outstandingBills, error: billsError } = await supabase
+        // Normalize periodeIds into a deduplicated array of strings so callers
+        // may pass UUIDs, numbers, or arrays interchangeably.
+        const normalizedPeriodeIds = Array.from(
+            new Set((periodeIds || []).map(id => (id === null || id === undefined) ? null : String(id)).filter(Boolean))
+        );
+
+        // Get outstanding IPL bills for this household (oldest first).
+        // If a period filter is provided, restrict the query to those periods
+        // so a partial payment cannot be spread across unrelated bills.
+        let billsQuery = supabase
             .from('tagihan_ipl')
             .select('*')
             .eq('hunian_id', pemasukan.hunian_id)
             .in('status', ['belum_bayar', 'sebagian'])
             .order('tanggal_tagihan', { ascending: true });
 
+        if (normalizedPeriodeIds.length > 0) {
+            billsQuery = billsQuery.in('periode_id', normalizedPeriodeIds);
+        }
+
+        const { data: outstandingBills, error: billsError } = await billsQuery;
+
         if (billsError) throw billsError;
 
         if (!outstandingBills || outstandingBills.length === 0) {
+            if (normalizedPeriodeIds.length > 0) {
+                throw new Error(
+                    `Tidak ada tagihan IPL outstanding untuk rumah ini pada periode yang dipilih (${normalizedPeriodeIds.length} periode). ` +
+                    'Pastikan tagihan untuk periode tersebut sudah dibuat dan belum lunas.'
+                );
+            }
             throw new Error('Tidak ada tagihan IPL outstanding untuk rumah ini');
         }
 

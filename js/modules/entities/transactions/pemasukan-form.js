@@ -560,17 +560,29 @@ async function checkAndAllocateIplPayment(pemasukanData, formData) {
             return false; // Not an IPL payment
         }
 
-        // This is an IPL payment, allocate it to outstanding bills
+        // This is an IPL payment, allocate it to outstanding bills.
+        // Forward the period(s) selected in the form so a partial payment is
+        // applied only to the bills of those periods instead of leaking into
+        // unrelated outstanding bills (e.g. a 60k Januari payment must not
+        // reduce the Februari bill).
         const { allocatePaymentToTagihanIpl } = await import('./tagihan_ipl-data.js');
         const pemasukanRecord = Array.isArray(pemasukanData) ? pemasukanData[0] : pemasukanData;
-        const allocationResult = await allocatePaymentToTagihanIpl(pemasukanRecord.id, formData.nominal);
+        const selectedPeriodes = Array.isArray(formData.periode_list) ? formData.periode_list : [];
+        const allocationResult = await allocatePaymentToTagihanIpl(
+            pemasukanRecord.id,
+            formData.nominal,
+            selectedPeriodes
+        );
 
         if (allocationResult.success) {
             console.log('IPL payment allocated successfully:', allocationResult);
+            if (selectedPeriodes.length === 0) {
+                showToast('Pembayaran IPL dibuat tanpa periode — dialokasikan ke tagihan tertua (FIFO)', 'warning');
+            }
             return true;
         } else {
             console.error('Failed to allocate IPL payment:', allocationResult.message);
-            showToast('Pembayaran IPL berhasil dibuat tetapi gagal dialokasikan ke tagihan', 'warning');
+            showToast('Pembayaran IPL dibuat tetapi gagal dialokasikan ke tagihan: ' + allocationResult.message, 'warning');
             return false;
         }
 

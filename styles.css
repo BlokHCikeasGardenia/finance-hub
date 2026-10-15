@@ -54,6 +54,30 @@ main.container {
     cursor: pointer;
 }
 
+/* Periode Multi-Select Dropdown */
+.periode-multiselect-trigger {
+    transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+
+.periode-multiselect-trigger.focused {
+    border-color: #86b7fe;
+    box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+}
+
+.periode-multiselect-dropdown {
+    border: 1px solid #ced4da;
+    border-top: none;
+    border-radius: 0 0 0.375rem 0.375rem;
+}
+
+.periode-option-item:hover {
+    background-color: #f8f9fa;
+}
+
+.periode-option-item .form-check-input {
+    pointer-events: none;
+}
+
 /* Sortable table headers */
 .sortable {
     cursor: pointer;

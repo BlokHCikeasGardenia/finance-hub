@@ -17,13 +17,14 @@ import {
 } from './pemasukan-data.js';
 
 // ============================
-// PERIODE MULTI-SELECT COMPONENT
+// PERIODE MULTI-SELECT DROPDOWN COMPONENT
 // ============================
 class PeriodeMultiSelect {
     constructor(container, options = {}) {
         this.container = container;
         this.options = options;
         this.selectedValues = [];
+        this.isOpen = false;
         this.init();
     }
 
@@ -33,45 +34,197 @@ class PeriodeMultiSelect {
 
     render() {
         this.container.innerHTML = '';
-        
+
         if (!this.options.options || this.options.options.length === 0) {
             this.container.innerHTML = '<p class="text-muted">Tidak ada periode tersedia</p>';
             return;
         }
 
-        const checkboxesHtml = this.options.options.map(opt => `
-            <div class="form-check">
-                <input class="form-check-input periode-checkbox" 
-                       type="checkbox" 
-                       value="${opt.value}" 
-                       id="periode_${opt.value}"
-                       data-periode-name="${opt.text}"
-                       ${this.selectedValues.includes(opt.value) ? 'checked' : ''}>
-                <label class="form-check-label" for="periode_${opt.value}">
-                    ${opt.text}
-                </label>
-            </div>
-        `).join('');
+        // Build wrapper
+        this.wrapper = document.createElement('div');
+        this.wrapper.className = 'periode-multiselect-wrapper position-relative';
 
-        this.container.innerHTML = checkboxesHtml;
+        // Custom trigger button
+        this.trigger = document.createElement('div');
+        this.trigger.className = 'form-select periode-multiselect-trigger d-flex align-items-center justify-content-between';
+        this.trigger.style.cursor = 'pointer';
 
-        // Attach change event listeners
-        this.container.querySelectorAll('.periode-checkbox').forEach(checkbox => {
+        this.triggerText = document.createElement('span');
+        this.triggerText.className = 'selected-text flex-grow-1';
+        this.triggerText.textContent = this.selectedValues.length > 0
+            ? this.getSelectedText()
+            : (this.options.placeholder || 'Pilih satu atau lebih periode');
+
+        this.arrow = document.createElement('span');
+        this.arrow.className = 'dropdown-arrow';
+        this.arrow.innerHTML = '▼';
+
+        this.trigger.appendChild(this.triggerText);
+        this.trigger.appendChild(this.arrow);
+
+        // Dropdown
+        this.dropdown = document.createElement('div');
+        this.dropdown.className = 'periode-multiselect-dropdown position-absolute top-100 start-0 w-100 bg-white border rounded-bottom shadow-sm';
+        this.dropdown.style.display = 'none';
+        this.dropdown.style.zIndex = '1050';
+        this.dropdown.style.maxHeight = '220px';
+        this.dropdown.style.overflowY = 'auto';
+
+        // Search filter
+        this.searchInput = document.createElement('input');
+        this.searchInput.type = 'text';
+        this.searchInput.className = 'form-control border-0 border-bottom';
+        this.searchInput.placeholder = 'Cari periode...';
+        this.searchInput.style.borderRadius = '0';
+
+        // Options container
+        this.optionsContainer = document.createElement('div');
+        this.optionsContainer.className = 'periode-options-container';
+
+        this.dropdown.appendChild(this.searchInput);
+        this.dropdown.appendChild(this.optionsContainer);
+
+        this.wrapper.appendChild(this.trigger);
+        this.wrapper.appendChild(this.dropdown);
+        this.container.appendChild(this.wrapper);
+
+        // Event listeners
+        this.trigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.toggleDropdown();
+        });
+
+        this.searchInput.addEventListener('input', (e) => {
+            this.filterOptions(e.target.value);
+        });
+
+        this.searchInput.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+
+        this.dropdown.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+
+        document.addEventListener('click', () => {
+            this.closeDropdown();
+        });
+
+        this.searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                this.closeDropdown();
+            }
+        });
+
+        this.renderOptions();
+    }
+
+    filterOptions(searchTerm) {
+        const items = this.optionsContainer.querySelectorAll('.periode-option-item');
+        const term = searchTerm.toLowerCase();
+        items.forEach(item => {
+            const text = item.dataset.periodeName.toLowerCase();
+            if (text.includes(term)) {
+                item.style.display = '';
+            } else {
+                item.style.display = 'none';
+            }
+        });
+    }
+
+    renderOptions() {
+        this.optionsContainer.innerHTML = '';
+
+        this.options.options.forEach(opt => {
+            const item = document.createElement('div');
+            item.className = 'periode-option-item d-flex align-items-center px-3 py-2 cursor-pointer';
+            item.style.cursor = 'pointer';
+            item.dataset.value = opt.value;
+            item.dataset.periodeName = opt.text;
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'form-check-input me-2';
+            checkbox.value = opt.value;
+            checkbox.checked = this.selectedValues.includes(opt.value);
+            checkbox.disabled = false;
+
+            const label = document.createElement('label');
+            label.className = 'form-check-label mb-0';
+            label.htmlFor = `periode_ms_${opt.value}`;
+            label.textContent = opt.text;
+
+            // Prevent checkbox click from toggling the whole item
+            checkbox.addEventListener('click', (e) => {
+                e.stopPropagation();
+            });
+
             checkbox.addEventListener('change', (e) => {
+                e.stopPropagation();
                 if (e.target.checked) {
-                    if (!this.selectedValues.includes(e.target.value)) {
-                        this.selectedValues.push(e.target.value);
+                    if (!this.selectedValues.includes(opt.value)) {
+                        this.selectedValues.push(opt.value);
                     }
                 } else {
-                    this.selectedValues = this.selectedValues.filter(v => v !== e.target.value);
+                    this.selectedValues = this.selectedValues.filter(v => v !== opt.value);
                 }
+                this.updateTriggerText();
+                this.updateCheckboxStates();
             });
+
+            item.appendChild(checkbox);
+            item.appendChild(label);
+
+            // Click on item toggles checkbox
+            item.addEventListener('click', (e) => {
+                if (e.target.type === 'checkbox') return;
+                checkbox.checked = !checkbox.checked;
+                checkbox.dispatchEvent(new Event('change'));
+            });
+
+            this.optionsContainer.appendChild(item);
         });
+    }
+
+    updateCheckboxStates() {
+        const items = this.optionsContainer.querySelectorAll('.periode-option-item');
+        items.forEach(item => {
+            const cb = item.querySelector('input[type="checkbox"]');
+            cb.checked = this.selectedValues.includes(cb.value);
+        });
+    }
+
+    updateTriggerText() {
+        this.triggerText.textContent = this.selectedValues.length > 0
+            ? this.getSelectedText()
+            : (this.options.placeholder || 'Pilih satu atau lebih periode');
+    }
+
+    toggleDropdown() {
+        if (this.isOpen) {
+            this.closeDropdown();
+        } else {
+            this.openDropdown();
+        }
+    }
+
+    openDropdown() {
+        this.dropdown.style.display = 'block';
+        this.trigger.classList.add('focused');
+        this.searchInput.focus();
+        this.isOpen = true;
+    }
+
+    closeDropdown() {
+        this.dropdown.style.display = 'none';
+        this.trigger.classList.remove('focused');
+        this.isOpen = false;
     }
 
     setValues(values) {
         this.selectedValues = values || [];
-        this.render();
+        this.updateTriggerText();
+        this.updateCheckboxStates();
     }
 
     getValues() {
@@ -79,8 +232,8 @@ class PeriodeMultiSelect {
     }
 
     getSelectedText() {
-        const checkboxes = this.container.querySelectorAll('.periode-checkbox:checked');
-        return Array.from(checkboxes).map(cb => cb.dataset.periodeName).join(', ');
+        const selected = this.options.options.filter(opt => this.selectedValues.includes(opt.value));
+        return selected.map(opt => opt.text).join(', ');
     }
 }
 

@@ -56,7 +56,7 @@ async function loadIplBillsData() {
                 penghuni:penghuni_id (nama_kepala_keluarga),
                 tagihan_ipl_pembayaran (
                     nominal_dialokasikan,
-                    Pemasukan:pemasukan_id (
+                    pemasukan:pemasukan_id (
                         tanggal
                     )
                 )
@@ -371,6 +371,11 @@ function sortIplBills(sortBy, sortOrder = 'asc') {
             case 'tanggal_tagihan':
                 aValue = new Date(a.tanggal_tagihan);
                 bValue = new Date(b.tanggal_tagihan);
+                break;
+            case 'tanggal_pembayaran':
+            case 'tanggal_bayar':
+                aValue = a.tanggal_bayar ? new Date(a.tanggal_bayar) : new Date(0);
+                bValue = b.tanggal_bayar ? new Date(b.tanggal_bayar) : new Date(0);
                 break;
             case 'nominal_tagihan':
                 aValue = a.nominal_tagihan;

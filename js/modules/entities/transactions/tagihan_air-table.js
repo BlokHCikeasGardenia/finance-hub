@@ -144,7 +144,13 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                         <th>Meteran Bulan Lalu</th>
                         <th>Meteran Bulan Ini</th>
                         <th>Pemakaian (m³)</th>
-                        <th>Tagihan</th>
+                        <th>Tagihan (Otomatis)</th>
+                        <th>
+                            <div class="form-check form-check-sm">
+                                <input type="checkbox" class="form-check-input" id="bulk_override_all" title="Override Manual Semua">
+                                <label class="form-check-label small" for="bulk_override_all">Override Manual</label>
+                            </div>
+                        </th>
                         <th>Status</th>
                     </tr>
                 </thead>
@@ -152,6 +158,9 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                     ${hunianData.map((hunian, index) => {
                         const existing = existingMeteranData.get(hunian.id);
                         const isLocked = existing && existing.status === 'lunas';
+                        const existingOverride = existing && existing.is_manual_override;
+                        const existingManualNominal = existing ? existing.nominal_tagihan_manual : 0;
+                        const existingManualReason = existing ? existing.manual_override_reason : '';
                         return `
                         <tr data-hunian-id="${hunian.id}" class="${existing ? (isLocked ? 'table-secondary' : 'table-warning') : ''}">
                             <td>${index + 1}</td>
@@ -186,6 +195,37 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                                 <span class="billing-preview" data-hunian-id="${hunian.id}">${existing ? formatCurrency(existing.nominal_tagihan || 0) : '0'}</span>
                             </td>
                             <td>
+                                <div class="d-flex align-items-center gap-2">
+                                    <div class="form-check form-check-sm">
+                                        <input type="checkbox"
+                                               class="form-check-input bulk-override-checkbox"
+                                               data-hunian-id="${hunian.id}"
+                                               ${existingOverride ? 'checked' : ''}
+                                               ${isLocked ? 'disabled' : ''}
+                                               title="Override nominal tagihan manual">
+                                    </div>
+                                    <div class="bulk-manual-fields d-none" data-hunian-id="${hunian.id}">
+                                        <input type="number"
+                                               class="form-control form-control-sm bulk-manual-nominal"
+                                               data-hunian-id="${hunian.id}"
+                                               placeholder="Nominal"
+                                               min="0"
+                                               step="100"
+                                               value="${existingOverride ? existingManualNominal : ''}"
+                                               ${isLocked || !existingOverride ? 'disabled' : ''}
+                                               style="width: 100px;">
+                                        <input type="text"
+                                               class="form-control form-control-sm bulk-manual-reason"
+                                               data-hunian-id="${hunian.id}"
+                                               placeholder="Alasan"
+                                               maxlength="100"
+                                               value="${existingOverride ? existingManualReason : ''}"
+                                               ${isLocked || !existingOverride ? 'disabled' : ''}
+                                               style="width: 120px;">
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
                                 <span class="status-indicator" data-hunian-id="${hunian.id}">
                                     ${existing
                                         ? (isLocked
@@ -195,7 +235,7 @@ function generateTagihanAirInputTableHtml(hunianData, periode) {
                                 </span>
                             </td>
                         </tr>
-                    `;}).join('')}
+                        `;}).join('')}
                 </tbody>
             </table>
         </div>
@@ -295,6 +335,33 @@ async function updateAirUsagePreview(inputElement) {
     const hunianId = inputElement.getAttribute('data-hunian-id');
     const currentReading = parseFloat(inputElement.value) || 0;
 
+    // Check if manual override is enabled for this row
+    const overrideCheckbox = document.querySelector(`.bulk-override-checkbox[data-hunian-id="${hunianId}"]`);
+    const isManualOverride = overrideCheckbox && overrideCheckbox.checked;
+
+    // If manual override is enabled, don't auto-calculate - use manual nominal
+    if (isManualOverride) {
+        const manualNominalInput = document.querySelector(`.bulk-manual-nominal[data-hunian-id="${hunianId}"]`);
+        const manualNominal = parseFloat(manualNominalInput?.value) || 0;
+
+        // Update UI with manual nominal
+        const usageElement = document.querySelector(`.usage-preview[data-hunian-id="${hunianId}"]`);
+        const billingElement = document.querySelector(`.billing-preview[data-hunian-id="${hunianId}"]`);
+
+        if (usageElement) {
+            usageElement.textContent = 'Manual';
+        }
+
+        if (billingElement) {
+            billingElement.textContent = formatCurrency(manualNominal);
+            billingElement.classList.add('text-warning');
+            billingElement.title = 'Nominal manual override';
+        }
+
+        updateTotalPreview();
+        return;
+    }
+
     // Get previous reading
     const previousReadingElement = document.querySelector(`.previous-reading[data-hunian-id="${hunianId}"]`);
     const previousReadingText = previousReadingElement ? previousReadingElement.textContent : '0';
@@ -324,6 +391,8 @@ async function updateAirUsagePreview(inputElement) {
 
     if (billingElement) {
         billingElement.textContent = formatCurrency(billingAmount);
+        billingElement.classList.remove('text-warning');
+        billingElement.title = '';
     }
 
     updateTotalPreview();
@@ -334,17 +403,33 @@ function updateTotalPreview() {
     const inputs = document.querySelectorAll('.current-reading-input');
     let totalBilling = 0;
     let validReadings = 0;
+    let manualOverrideCount = 0;
 
     inputs.forEach(input => {
-        const value = parseFloat(input.value) || 0;
-        if (value > 0) {
-            const hunianId = input.getAttribute('data-hunian-id');
-            const billingElement = document.querySelector(`.billing-preview[data-hunian-id="${hunianId}"]`);
-            if (billingElement) {
-                const billingText = billingElement.textContent.replace(/[^\d]/g, '');
-                const billingAmount = parseFloat(billingText) || 0;
-                totalBilling += billingAmount;
+        const hunianId = input.getAttribute('data-hunian-id');
+        const overrideCheckbox = document.querySelector(`.bulk-override-checkbox[data-hunian-id="${hunianId}"]`);
+        const isManualOverride = overrideCheckbox && overrideCheckbox.checked;
+
+        if (isManualOverride) {
+            // Manual override - use manual nominal
+            const manualNominalInput = document.querySelector(`.bulk-manual-nominal[data-hunian-id="${hunianId}"]`);
+            const manualNominal = parseFloat(manualNominalInput?.value) || 0;
+            if (manualNominal > 0) {
+                totalBilling += manualNominal;
                 validReadings++;
+                manualOverrideCount++;
+            }
+        } else {
+            // Auto calculation
+            const value = parseFloat(input.value) || 0;
+            if (value > 0) {
+                const billingElement = document.querySelector(`.billing-preview[data-hunian-id="${hunianId}"]`);
+                if (billingElement) {
+                    const billingText = billingElement.textContent.replace(/[^\d]/g, '');
+                    const billingAmount = parseFloat(billingText) || 0;
+                    totalBilling += billingAmount;
+                    validReadings++;
+                }
             }
         }
     });
@@ -359,7 +444,7 @@ function updateTotalPreview() {
     if (summaryElement) {
         summaryElement.innerHTML = `
             Total rumah: ${inputs.length}<br>
-            Sudah input: ${validReadings}<br>
+            Sudah input: ${validReadings} ${manualOverrideCount > 0 ? `(<span class="text-warning">${manualOverrideCount} manual</span>)` : ''}<br>
             Belum input: ${inputs.length - validReadings}
         `;
     }
@@ -384,21 +469,43 @@ async function generateTagihanAirForCurrentPeriode() {
         const hunianId = input.getAttribute('data-hunian-id');
         const currentReading = parseFloat(input.value) || 0;
 
-        if (currentReading > 0) {
+        // Check if manual override is enabled for this row
+        const overrideCheckbox = document.querySelector(`.bulk-override-checkbox[data-hunian-id="${hunianId}"]`);
+        const isManualOverride = overrideCheckbox && overrideCheckbox.checked;
+
+        if (currentReading > 0 || isManualOverride) {
             // Find hunian data
             const hunian = currentHunianData.find(h => h.id === hunianId);
             if (hunian) {
-                billingData.push({
+                const billItem = {
                     ...hunian,
                     currentReading: currentReading
-                });
+                };
+
+                // Add manual override data if enabled
+                if (isManualOverride) {
+                    const manualNominalInput = document.querySelector(`.bulk-manual-nominal[data-hunian-id="${hunianId}"]`);
+                    const manualReasonInput = document.querySelector(`.bulk-manual-reason[data-hunian-id="${hunianId}"]`);
+                    billItem.manualOverride = true;
+                    billItem.manualNominal = parseFloat(manualNominalInput?.value) || 0;
+                    billItem.manualReason = manualReasonInput?.value?.trim() || '';
+                }
+
+                billingData.push(billItem);
                 inputMapping.push({ hunianId, index: billingData.length - 1 });
             }
         }
     });
 
     if (billingData.length === 0) {
-        showToast('Masukkan minimal 1 pembacaan meter untuk rumah yang ingin digenerate', 'warning');
+        showToast('Masukkan minimal 1 pembacaan meter atau nominal manual untuk rumah yang ingin digenerate', 'warning');
+        return;
+    }
+
+    // Validate manual override entries
+    const invalidOverrides = billingData.filter(b => b.manualOverride && (!b.manualNominal || b.manualNominal < 0 || !b.manualReason));
+    if (invalidOverrides.length > 0) {
+        showToast('Nominal manual dan alasan harus diisi untuk override manual', 'warning');
         return;
     }
 
@@ -496,7 +603,119 @@ function setupBulkInputEventListeners() {
         input.addEventListener('keyup', handleInputEvent);
     });
 
+    // Setup manual override checkboxes
+    setupBulkManualOverrideListeners();
+
     // Event listeners setup complete
+}
+
+// Setup manual override event listeners for bulk input
+function setupBulkManualOverrideListeners() {
+    // Override all checkbox
+    const overrideAllCheckbox = document.getElementById('bulk_override_all');
+    if (overrideAllCheckbox) {
+        overrideAllCheckbox.addEventListener('change', function() {
+            const isChecked = this.checked;
+            document.querySelectorAll('.bulk-override-checkbox').forEach(cb => {
+                if (!cb.disabled) {
+                    cb.checked = isChecked;
+                    toggleBulkManualFields(cb);
+                }
+            });
+        });
+    }
+
+    // Individual override checkboxes
+    document.querySelectorAll('.bulk-override-checkbox').forEach(checkbox => {
+        checkbox.addEventListener('change', function() {
+            toggleBulkManualFields(this);
+            updateTotalPreview();
+            updateOverrideAllCheckbox();
+        });
+    });
+
+    // Manual nominal inputs
+    document.querySelectorAll('.bulk-manual-nominal').forEach(input => {
+        input.addEventListener('input', function() {
+            updateTotalPreview();
+        });
+    });
+}
+
+// Toggle manual fields visibility and state
+function toggleBulkManualFields(checkbox) {
+    const hunianId = checkbox.getAttribute('data-hunian-id');
+    const manualFields = document.querySelector(`.bulk-manual-fields[data-hunian-id="${hunianId}"]`);
+    const manualNominal = document.querySelector(`.bulk-manual-nominal[data-hunian-id="${hunianId}"]`);
+    const manualReason = document.querySelector(`.bulk-manual-reason[data-hunian-id="${hunianId}"]`);
+    const currentReadingInput = document.querySelector(`.current-reading-input[data-hunian-id="${hunianId}"]`);
+    const billingPreview = document.querySelector(`.billing-preview[data-hunian-id="${hunianId}"]`);
+
+    if (!manualFields) return;
+
+    if (checkbox.checked) {
+        // Enable manual override
+        manualFields.classList.remove('d-none');
+        if (manualNominal) {
+            manualNominal.disabled = false;
+            manualNominal.required = true;
+            // Pre-fill with current calculated billing amount
+            if (billingPreview && !manualNominal.value) {
+                const currentBillingText = billingPreview.textContent.replace(/[^\d]/g, '');
+                const currentBilling = parseFloat(currentBillingText) || 0;
+                if (currentBilling > 0) {
+                    manualNominal.value = currentBilling;
+                }
+            }
+        }
+        if (manualReason) {
+            manualReason.disabled = false;
+            manualReason.required = true;
+        }
+        // Disable auto meter reading input
+        if (currentReadingInput && !currentReadingInput.disabled) {
+            currentReadingInput.disabled = true;
+            currentReadingInput.required = false;
+        }
+    } else {
+        // Disable manual override - back to auto
+        manualFields.classList.add('d-none');
+        if (manualNominal) {
+            manualNominal.disabled = true;
+            manualNominal.required = false;
+            manualNominal.value = '';
+        }
+        if (manualReason) {
+            manualReason.disabled = true;
+            manualReason.required = false;
+            manualReason.value = '';
+        }
+        // Enable auto meter reading input
+        if (currentReadingInput && !currentReadingInput.classList.contains('locked')) {
+            currentReadingInput.disabled = false;
+            currentReadingInput.required = true;
+        }
+    }
+}
+
+// Update "Override All" checkbox state
+function updateOverrideAllCheckbox() {
+    const overrideAllCheckbox = document.getElementById('bulk_override_all');
+    if (!overrideAllCheckbox) return;
+
+    const checkboxes = document.querySelectorAll('.bulk-override-checkbox:not(:disabled)');
+    const checkedCount = document.querySelectorAll('.bulk-override-checkbox:checked:not(:disabled)').length;
+
+    if (checkedCount === 0) {
+        overrideAllCheckbox.checked = false;
+        overrideAllCheckbox.indeterminate = false;
+    } else if (checkedCount === checkboxes.length) {
+        overrideAllCheckbox.checked = true;
+        overrideAllCheckbox.indeterminate = false;
+    } else {
+        overrideAllCheckbox.checked = false;
+        overrideAllCheckbox.indeterminate = true;
+    }
 }
 
 // Force commit all input values (fallback for event listener issues)

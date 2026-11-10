@@ -5,9 +5,12 @@ import { showToast } from '../../utils.js';
 import {
     loadMeteranAirBilling,
     confirmDeleteMeteranAirBilling,
-    getOutstandingMeteranAirBillingByHunian
+    getOutstandingMeteranAirBillingByHunian,
+    setManualOverride,
+    clearManualOverride
 } from './meteran_air_billing-data.js';
 import { showMeteranAirBillingForm } from './meteran_air_billing-form.js';
+import { supabase } from '../../config.js';
 
 // Global table state
 let meteranAirBillingTableData = [];
@@ -147,7 +150,14 @@ function renderMeteranAirBillingTableRows() {
             <td>${formatNumber(item.meteran_periode_sebelumnya)}</td>
             <td>${formatNumber(item.pemakaian_m3)}</td>
             <td>${formatCurrency(item.tarif_per_kubik)}</td>
-            <td>${formatCurrency(item.nominal_tagihan)}</td>
+            <td>
+                ${formatCurrency(item.nominal_tagihan)}
+                ${item.is_manual_override ? `
+                    <span class="badge bg-warning text-dark ms-1" title="Manual Override: ${item.manual_override_reason || 'Tanpa alasan'}">
+                        <i class="bi bi-pencil-square"></i> Manual
+                    </span>
+                ` : ''}
+            </td>
             <td>
                 <span class="badge ${getStatusBadgeClass(item.status)}">
                     ${formatStatus(item.status)}
@@ -321,6 +331,10 @@ async function viewMeteranAirBillingDetail(id) {
 
         if (error) throw error;
 
+        const isManualOverride = billing.is_manual_override === true;
+        const autoUsage = (billing.meteran_periode_ini || 0) - (billing.meteran_periode_sebelumnya || 0);
+        const autoNominal = autoUsage * (billing.tarif_per_kubik || 0);
+
         const detailHtml = `
             <div class="row">
                 <div class="col-md-6">
@@ -363,6 +377,41 @@ async function viewMeteranAirBillingDetail(id) {
                     ${billing.keterangan ? `<div class="alert alert-info mt-3"><small><i class="bi bi-info-circle"></i> ${billing.keterangan}</small></div>` : ''}
                 </div>
             </div>
+            ${isManualOverride ? `
+            <div class="row mt-3">
+                <div class="col-12">
+                    <h6>Override Manual</h6>
+                    <div class="alert alert-warning">
+                        <table class="table table-sm mb-0">
+                            <tr>
+                                <td><strong>Override Manual:</strong></td>
+                                <td><span class="badge bg-warning text-dark">Ya</span></td>
+                            </tr>
+                            <tr>
+                                <td><strong>Alasan:</strong></td>
+                                <td>${billing.manual_override_reason || '-'}</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Nominal Manual:</strong></td>
+                                <td>${formatCurrency(billing.nominal_tagihan_manual)}</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Nominal Otomatis (Meter × Tarif):</strong></td>
+                                <td>${formatCurrency(autoNominal)}</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Diubah Oleh:</strong></td>
+                                <td>${billing.manual_override_by || '-'}</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Waktu Override:</strong></td>
+                                <td>${billing.manual_override_at ? formatDate(billing.manual_override_at) : '-'}</td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            ` : ''}
         `;
 
         showModal('Detail Tagihan Air', detailHtml, 'lg');
@@ -389,6 +438,10 @@ async function editMeteranAirBilling(id) {
 
         if (error) throw error;
 
+        const isManualOverride = billing.is_manual_override === true;
+        const autoUsage = (billing.meteran_periode_ini || 0) - (billing.meteran_periode_sebelumnya || 0);
+        const autoNominal = autoUsage * (billing.tarif_per_kubik || 0);
+
         const editHtml = `
             <div id="edit-billing-error" class="alert alert-danger d-none" role="alert"></div>
             <form id="edit-billing-form">
@@ -410,14 +463,14 @@ async function editMeteranAirBilling(id) {
                     <div class="col-md-6 mb-3">
                         <label for="edit_meter_reading" class="form-label">Meter Saat Ini (m³)</label>
                         <input type="number" class="form-control" id="edit_meter_reading" name="meter_reading"
-                               step="0.01" min="0" value="${billing.meteran_periode_ini || 0}" required>
+                               step="0.01" min="0" value="${billing.meteran_periode_ini || 0}" ${isManualOverride ? 'disabled' : 'required'}>
                     </div>
                 </div>
                 <div class="row">
                     <div class="col-md-6 mb-3">
                         <label for="edit_tarif" class="form-label">Tarif per m³ (Rp)</label>
                         <input type="number" class="form-control" id="edit_tarif" name="tarif"
-                               step="0.01" min="0" value="${billing.tarif_per_kubik || 0}" required>
+                               step="0.01" min="0" value="${billing.tarif_per_kubik || 0}" ${isManualOverride ? 'disabled' : 'required'}>
                     </div>
                     <div class="col-md-6 mb-3">
                         <label for="edit_status" class="form-label">Status</label>
@@ -426,6 +479,35 @@ async function editMeteranAirBilling(id) {
                             <option value="sebagian" ${billing.status === 'sebagian' ? 'selected' : ''}>Sebagian</option>
                             <option value="lunas" ${billing.status === 'lunas' ? 'selected' : ''}>Lunas</option>
                         </select>
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <div class="form-check">
+                        <input type="checkbox" class="form-check-input" id="edit_manual_override" name="manual_override" ${isManualOverride ? 'checked' : ''}>
+                        <label class="form-check-label" for="edit_manual_override">
+                            <strong>✏️ Override Manual Nominal Tagihan</strong>
+                        </label>
+                    </div>
+                    <div id="edit_manual_override_fields" class="${isManualOverride ? '' : 'd-none'} mt-2">
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit_manual_nominal" class="form-label required-field">Nominal Manual (Rp):</label>
+                                <input type="number" class="form-control" id="edit_manual_nominal" name="manual_nominal"
+                                       step="100" min="0" value="${billing.nominal_tagihan_manual || billing.nominal_tagihan || 0}" ${isManualOverride ? 'required' : ''} ${!isManualOverride ? 'disabled' : ''}>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit_manual_reason" class="form-label required-field">Alasan Override:</label>
+                                <input type="text" class="form-control" id="edit_manual_reason" name="manual_reason"
+                                       value="${billing.manual_override_reason || ''}"
+                                       placeholder="Alasan override manual" maxlength="255" ${isManualOverride ? 'required' : ''} ${!isManualOverride ? 'disabled' : ''}>
+                            </div>
+                        </div>
+                        <div class="alert alert-info small">
+                            <i class="bi bi-info-circle"></i>
+                            <strong>Info:</strong> Nominal tagihan dihitung otomatis dari (Meter Saat Ini - Meter Sebelumnya) × Tarif.
+                            Centang override untuk menggunakan nominal manual.
+                            ${isManualOverride ? `<br><small class="text-muted">Nominal otomatis: ${formatCurrency(autoNominal)}</small>` : ''}
+                        </div>
                     </div>
                 </div>
                 <div class="mb-3">
@@ -447,9 +529,12 @@ async function editMeteranAirBilling(id) {
         setTimeout(() => {
             const form = document.getElementById('edit-billing-form');
             if (form) {
+                // Setup manual override toggle
+                setupEditManualOverrideToggle(billing);
+                
                 form.addEventListener('submit', async (e) => {
                     e.preventDefault();
-                    await handleEditBillingSubmit(id);
+                    await handleEditBillingSubmit(id, billing);
                 });
             }
         }, 100);
@@ -460,34 +545,166 @@ async function editMeteranAirBilling(id) {
     }
 }
 
+// Setup manual override toggle for edit form
+function setupEditManualOverrideToggle(billing) {
+    const overrideCheckbox = document.getElementById('edit_manual_override');
+    const overrideFields = document.getElementById('edit_manual_override_fields');
+    const meterReadingInput = document.getElementById('edit_meter_reading');
+    const tarifInput = document.getElementById('edit_tarif');
+    const manualNominalInput = document.getElementById('edit_manual_nominal');
+    const manualReasonInput = document.getElementById('edit_manual_reason');
+
+    if (!overrideCheckbox || !overrideFields) return;
+
+    // Calculate auto nominal from current meter reading and tarif
+    const currentReading = parseFloat(meterReadingInput?.value) || 0;
+    const previousReading = parseFloat(billing.meteran_periode_sebelumnya) || 0;
+    const tarif = parseFloat(tarifInput?.value) || 0;
+    const autoNominal = Math.max(0, currentReading - previousReading) * tarif;
+
+    overrideCheckbox.addEventListener('change', function() {
+        const isChecked = this.checked;
+        overrideFields.classList.toggle('d-none', !isChecked);
+
+        if (isChecked) {
+            // Enable manual fields, disable auto-calculation fields
+            if (meterReadingInput) {
+                meterReadingInput.required = false;
+                meterReadingInput.disabled = true;
+            }
+            if (tarifInput) {
+                tarifInput.required = false;
+                tarifInput.disabled = true;
+            }
+            if (manualNominalInput) {
+                manualNominalInput.required = true;
+                manualNominalInput.disabled = false;
+                // Pre-fill with auto-calculated nominal if empty
+                if (!manualNominalInput.value && autoNominal > 0) {
+                    manualNominalInput.value = autoNominal;
+                }
+            }
+            if (manualReasonInput) {
+                manualReasonInput.required = true;
+                manualReasonInput.disabled = false;
+            }
+        } else {
+            // Enable auto-calculation fields, disable manual fields
+            if (meterReadingInput) {
+                meterReadingInput.required = true;
+                meterReadingInput.disabled = false;
+            }
+            if (tarifInput) {
+                tarifInput.required = true;
+                tarifInput.disabled = false;
+            }
+            if (manualNominalInput) {
+                manualNominalInput.required = false;
+                manualNominalInput.disabled = true;
+                manualNominalInput.value = '';
+            }
+            if (manualReasonInput) {
+                manualReasonInput.required = false;
+                manualReasonInput.disabled = true;
+                manualReasonInput.value = '';
+            }
+        }
+    });
+}
+
 // Handle edit form submission
-async function handleEditBillingSubmit(id) {
+async function handleEditBillingSubmit(id, originalBilling) {
     try {
         const meterReading = parseFloat(document.getElementById('edit_meter_reading').value) || 0;
         const tarif = parseFloat(document.getElementById('edit_tarif').value) || 0;
         const status = document.getElementById('edit_status').value;
         const keterangan = document.getElementById('edit_keterangan').value;
+        const isManualOverride = document.getElementById('edit_manual_override').checked;
 
-        // Recalculate usage and bill amount
-        const { data: billing, error: fetchError } = await supabase
-            .from('meteran_air_billing')
-            .select('meteran_periode_sebelumnya')
-            .eq('id', id)
-            .single();
+        let billAmount;
+        let usage;
+        let finalPemakaianM3;
+        let finalTarifPerKubik;
+        let finalBillingType;
+        let manualNominal = null;
+        let manualReason = null;
 
-        if (fetchError) throw fetchError;
+        if (isManualOverride) {
+            manualNominal = parseFloat(document.getElementById('edit_manual_nominal').value) || 0;
+            manualReason = document.getElementById('edit_manual_reason').value.trim();
+            
+            // Validation
+            if (manualNominal < 0) {
+                throw new Error('Nominal manual harus minimal 0');
+            }
+            if (!manualReason) {
+                throw new Error('Alasan override harus diisi');
+            }
 
-        const usage = meterReading - (billing.meteran_periode_sebelumnya || 0);
-        const billAmount = usage * tarif;
+            billAmount = manualNominal;
+            usage = meterReading - (originalBilling.meteran_periode_sebelumnya || 0);
+            finalPemakaianM3 = null; // Not used for manual override
+            finalTarifPerKubik = null; // Not used for manual override
+            finalBillingType = 'manual';
+        } else {
+            // Recalculate usage and bill amount from meter reading
+            usage = meterReading - (originalBilling.meteran_periode_sebelumnya || 0);
+            billAmount = usage * tarif;
+            finalPemakaianM3 = usage;
+            finalTarifPerKubik = tarif;
+            finalBillingType = 'automatic';
+        }
+
+        const totalPaid = Number(originalBilling.total_pembayaran) || 0;
+        const sisa = Math.max(0, billAmount - totalPaid);
+
+        // Determine new status from payments already made (unless manually set to lunas)
+        let newStatus = status;
+        if (status === 'belum_bayar' && totalPaid > 0 && sisa <= 0) {
+            newStatus = 'lunas';
+        } else if (status === 'belum_bayar' && totalPaid > 0) {
+            newStatus = 'sebagian';
+        }
+
+        // Audit trail note
+        const changes = [];
+        if (meterReading !== originalBilling.meteran_periode_ini) {
+            changes.push(`Meter: ${originalBilling.meteran_periode_ini} → ${meterReading}`);
+        }
+        if (isManualOverride !== originalBilling.is_manual_override) {
+            if (isManualOverride) {
+                changes.push(`Override manual DIAKTIFKAN: ${manualNominal} (${manualReason})`);
+            } else {
+                changes.push(`Override manual DINONAKTIFKAN, kembali ke otomatis`);
+            }
+        } else if (isManualOverride && manualNominal !== originalBilling.nominal_tagihan_manual) {
+            changes.push(`Nominal manual: ${originalBilling.nominal_tagihan_manual} → ${manualNominal}`);
+        }
+        if (status !== originalBilling.status) {
+            changes.push(`Status: ${originalBilling.status} → ${status}`);
+        }
+
+        const revisionNote = changes.length > 0 
+            ? `Perubahan pada ${new Date().toISOString().split('T')[0]}: ${changes.join('; ')}`
+            : '';
+        const finalKeterangan = originalBilling.keterangan && revisionNote 
+            ? `${originalBilling.keterangan} | ${revisionNote}`
+            : (revisionNote || originalBilling.keterangan || '');
 
         const updateData = {
             meteran_periode_ini: meterReading,
-            pemakaian_m3: usage,
-            tarif_per_kubik: tarif,
+            pemakaian_m3: finalPemakaianM3,
+            tarif_per_kubik: finalTarifPerKubik,
             nominal_tagihan: billAmount,
-            sisa_tagihan: status === 'lunas' ? 0 : billAmount - (billing.total_pembayaran || 0),
-            status: status,
-            keterangan: keterangan
+            nominal_tagihan_manual: isManualOverride ? manualNominal : null,
+            is_manual_override: isManualOverride,
+            manual_override_reason: isManualOverride ? manualReason : null,
+            manual_override_by: isManualOverride ? (await getCurrentUserId()) : null,
+            manual_override_at: isManualOverride ? new Date().toISOString() : null,
+            sisa_tagihan: sisa,
+            status: newStatus,
+            keterangan: finalKeterangan,
+            billing_type: finalBillingType
         };
 
         const { error: updateError } = await supabase
@@ -511,6 +728,17 @@ async function handleEditBillingSubmit(id) {
             errorDiv.textContent = error.message || 'Terjadi kesalahan saat menyimpan';
             errorDiv.classList.remove('d-none');
         }
+    }
+}
+
+// Get current user ID
+async function getCurrentUserId() {
+    try {
+        const { data: { user } } = await supabase.auth.getUser();
+        return user?.id || null;
+    } catch (error) {
+        console.error('Error getting current user:', error);
+        return null;
     }
 }
 

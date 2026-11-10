@@ -103,6 +103,11 @@ async function generateMeteranAirBilling(hunianData, periodeId, options = {}) {
         // Check if this is an inisiasi period (new meter/baseline)
         const isInisiasi = options.isInisiasi || false;
 
+        // Global manual override options (for single record creation - backward compatibility)
+        const globalManualOverride = options.manualOverride || false;
+        const globalManualNominal = options.manualNominal || 0;
+        const globalManualReason = options.manualReason || '';
+
         for (const hunian of hunianData) {
             // Check if bill already exists for this household and period
             const existingBill = await checkExistingMeteranAirBilling(hunian.id, periodeId);
@@ -120,7 +125,14 @@ async function generateMeteranAirBilling(hunianData, periodeId, options = {}) {
                             hunian: hunian.nomor_blok_rumah
                         });
                     } else {
-                        const updateResult = await updateExistingMeteranAirReading(existingBill, hunian, periode, hunian.currentReading);
+                        // For updates, pass manual override data from hunian object
+                        const updateOptions = {
+                            ...options,
+                            manualOverride: hunian.manualOverride || globalManualOverride,
+                            manualNominal: hunian.manualNominal || globalManualNominal,
+                            manualReason: hunian.manualReason || globalManualReason
+                        };
+                        const updateResult = await updateExistingMeteranAirReading(existingBill, hunian, periode, hunian.currentReading, updateOptions);
                         results.push(updateResult);
                     }
                 } else {
@@ -177,6 +189,25 @@ async function generateMeteranAirBilling(hunianData, periodeId, options = {}) {
             // Calculate bill amount (zero for baseline/inisiasi)
             const billAmount = isBaseline ? 0 : totalUsage * tariff.harga_per_kubik;
 
+            // Handle manual override - check both global options and per-hunian data
+            const isManualOverride = hunian.manualOverride || globalManualOverride;
+            const manualNominal = hunian.manualNominal || globalManualNominal;
+            const manualReason = hunian.manualReason || globalManualReason;
+
+            let finalNominalTagihan = billAmount;
+            let finalPemakaianM3 = totalUsage;
+            let finalTarifPerKubik = isBaseline ? 0 : tariff.harga_per_kubik;
+            let finalBillingType = isInisiasi ? 'inisiasi' : (isBaseline ? 'baseline' : 'automatic');
+            let finalKeterangan = formatBillNotes(edgeCaseResult);
+
+            if (isManualOverride && !isBaseline) {
+                finalNominalTagihan = manualNominal;
+                finalPemakaianM3 = null; // Not applicable for manual override
+                finalTarifPerKubik = null; // Not applicable for manual override
+                finalBillingType = 'manual';
+                finalKeterangan = `Manual Override: ${manualReason}` + (finalKeterangan ? ` | ${finalKeterangan}` : '');
+            }
+
             const billingData = {
                 periode_id: periodeId,
                 hunian_id: hunian.id,
@@ -185,23 +216,28 @@ async function generateMeteranAirBilling(hunianData, periodeId, options = {}) {
                 // Meter data
                 meteran_periode_ini: currentReading,
                 meteran_periode_sebelumnya: previousReading,
-                pemakaian_m3: totalUsage,
+                pemakaian_m3: finalPemakaianM3,
 
                 // Bill calculation
-                tarif_per_kubik: isBaseline ? 0 : tariff.harga_per_kubik,
-                nominal_tagihan: billAmount,
-                sisa_tagihan: billAmount,
+                tarif_per_kubik: finalTarifPerKubik,
+                nominal_tagihan: finalNominalTagihan,
+                nominal_tagihan_manual: isManualOverride && !isBaseline ? manualNominal : null,
+                is_manual_override: isManualOverride && !isBaseline,
+                manual_override_reason: isManualOverride && !isBaseline ? manualReason : null,
+                manual_override_by: isManualOverride && !isBaseline ? (await getCurrentUserId()) : null,
+                manual_override_at: isManualOverride && !isBaseline ? new Date().toISOString() : null,
+                sisa_tagihan: finalNominalTagihan,
 
                 // Dates
                 tanggal_tagihan: new Date().toISOString().split('T')[0],
                 tanggal_jatuh_tempo: isBaseline ? null : calculateDueDate(new Date()),
 
                 // Edge case information
-                keterangan: formatBillNotes(edgeCaseResult),
+                keterangan: finalKeterangan,
 
                 // Status and type
                 status: isBaseline ? 'lunas' : 'belum_bayar',
-                billing_type: isInisiasi ? 'inisiasi' : (isBaseline ? 'baseline' : 'automatic')
+                billing_type: finalBillingType
             };
 
             // Determine penghuni_id: use current assignment, or fallback to most recent from billing history
@@ -221,7 +257,9 @@ async function generateMeteranAirBilling(hunianData, periodeId, options = {}) {
                 const recordType = isBaseline ? 'baseline' : 'bill';
                 const message = isBaseline
                     ? `Baseline recorded: ${billingData.meteran_periode_ini}m³ - billing starts next month`
-                    : `Bill created: ${edgeCaseResult.usage.totalUsage}m³ = Rp ${formatCurrency(billAmount)}`;
+                    : (isManualOverride
+                        ? `Bill created (Manual): Rp ${formatCurrency(manualNominal)} - ${manualReason}`
+                        : `Bill created: ${edgeCaseResult.usage.totalUsage}m³ = Rp ${formatCurrency(billAmount)}`);
 
                 results.push({
                     type: recordType,
@@ -696,19 +734,43 @@ async function getExistingMeteranAirByPeriod(periodeId) {
 
 // Update an existing meteran air reading (revision) and recalculate the bill
 // Preserves payment data: sisa_tagihan & status are recalculated from total_pembayaran
-async function updateExistingMeteranAirReading(existingBill, hunian, periode, newReading) {
+async function updateExistingMeteranAirReading(existingBill, hunian, periode, newReading, options = {}) {
     try {
         const previousReading = Number(existingBill.meteran_periode_sebelumnya) || 0;
         const usage = Math.max(0, Number(newReading) - previousReading);
 
+        // Check for manual override
+        const isManualOverride = options.manualOverride || false;
+        const manualNominal = options.manualNominal || 0;
+        const manualReason = options.manualReason || '';
+
         // Keep the tariff the bill was originally based on; fallback to current tariff if missing
         let tarif = Number(existingBill.tarif_per_kubik);
         if (!tarif || tarif <= 0) {
-            const { success: tariffSuccess, data: tariff } = await getTarifAirForDate(periode.tanggal_awal);
-            tarif = tariffSuccess && tariff ? Number(tariff.harga_per_kubik) : 0;
+            const { success: tariffSuccess, data: tariffData } = await getTarifAirForDate(periode.tanggal_awal);
+            tarif = tariffSuccess && tariffData ? Number(tariffData.harga_per_kubik) : 0;
         }
 
-        const nominal = usage * tarif;
+        let nominal = usage * tarif;
+        let finalPemakaianM3 = usage;
+        let finalTarifPerKubik = tarif;
+        let finalBillingType = 'automatic';
+        let finalKeterangan = '';
+        let finalNominalTagihanManual = null;
+        let finalIsManualOverride = false;
+        let finalManualOverrideReason = null;
+
+        if (isManualOverride) {
+            nominal = manualNominal;
+            finalPemakaianM3 = null;
+            finalTarifPerKubik = null;
+            finalBillingType = 'manual';
+            finalNominalTagihanManual = manualNominal;
+            finalIsManualOverride = true;
+            finalManualOverrideReason = manualReason;
+            finalKeterangan = `Manual Override: ${manualReason}`;
+        }
+
         const totalPaid = Number(existingBill.total_pembayaran) || 0;
         const sisa = Math.max(0, nominal - totalPaid);
 
@@ -721,26 +783,38 @@ async function updateExistingMeteranAirReading(existingBill, hunian, periode, ne
         }
 
         // Audit trail note
-        const revisionNote = `Angka meteran direvisi dari ${existingBill.meteran_periode_ini} ke ${newReading} pada ${new Date().toISOString().split('T')[0]}`;
+        const revisionNote = isManualOverride
+            ? `Override manual: ${manualNominal} (${manualReason}) pada ${new Date().toISOString().split('T')[0]}`
+            : `Angka meteran direvisi dari ${existingBill.meteran_periode_ini} ke ${newReading} pada ${new Date().toISOString().split('T')[0]}`;
         const keterangan = existingBill.keterangan ? `${existingBill.keterangan} | ${revisionNote}` : revisionNote;
 
-        const result = await updateRecord('meteran_air_billing', existingBill.id, {
+        const updateData = {
             meteran_periode_ini: newReading,
             meteran_periode_sebelumnya: previousReading,
-            pemakaian_m3: usage,
-            tarif_per_kubik: tarif,
+            pemakaian_m3: finalPemakaianM3,
+            tarif_per_kubik: finalTarifPerKubik,
             nominal_tagihan: nominal,
+            nominal_tagihan_manual: finalNominalTagihanManual,
+            is_manual_override: finalIsManualOverride,
+            manual_override_reason: finalManualOverrideReason,
+            manual_override_by: finalIsManualOverride ? (await getCurrentUserId()) : existingBill.manual_override_by,
+            manual_override_at: finalIsManualOverride ? new Date().toISOString() : existingBill.manual_override_at,
             sisa_tagihan: sisa,
             status: status,
-            keterangan: keterangan
-        }, 'Meteran Air Billing');
+            keterangan: keterangan,
+            billing_type: finalBillingType
+        };
+
+        const result = await updateRecord('meteran_air_billing', existingBill.id, updateData, 'Meteran Air Billing');
 
         if (result.success) {
             return {
                 type: 'updated',
                 data: result.data,
                 hunian: hunian.nomor_blok_rumah,
-                message: `${hunian.nomor_blok_rumah} diperbarui: ${existingBill.meteran_periode_ini} -> ${newReading} m³ (pemakaian ${usage} m³, tagihan Rp ${nominal.toLocaleString('id-ID')})`
+                message: isManualOverride
+                    ? `${hunian.nomor_blok_rumah} diperbarui (Manual): nominal Rp ${manualNominal.toLocaleString('id-ID')} - ${manualReason}`
+                    : `${hunian.nomor_blok_rumah} diperbarui: ${existingBill.meteran_periode_ini} -> ${newReading} m³ (pemakaian ${usage} m³, tagihan Rp ${nominal.toLocaleString('id-ID')})`
             };
         }
 
@@ -791,6 +865,134 @@ async function confirmDeleteMeteranAirBilling(id) {
     return { success: false, message: 'Confirmation not available' };
 }
 
+// Get current user ID from auth
+async function getCurrentUserId() {
+    try {
+        const { data: { user } } = await supabase.auth.getUser();
+        return user?.id || null;
+    } catch (error) {
+        console.error('Error getting current user:', error);
+        return null;
+    }
+}
+
+// Set manual override for a bill
+async function setManualOverride(billId, manualNominal, reason) {
+    try {
+        const userId = await getCurrentUserId();
+        
+        // Get current bill to calculate sisa_tagihan
+        const { data: bill, error: fetchError } = await supabase
+            .from('meteran_air_billing')
+            .select('total_pembayaran')
+            .eq('id', billId)
+            .single();
+
+        if (fetchError) throw fetchError;
+
+        const totalPembayaran = Number(bill.total_pembayaran) || 0;
+        const sisaTagihan = Math.max(0, manualNominal - totalPembayaran);
+
+        // Determine status based on payment
+        let status = 'belum_bayar';
+        if (totalPembayaran > 0 && sisaTagihan <= 0) {
+            status = 'lunas';
+        } else if (totalPembayaran > 0) {
+            status = 'sebagian';
+        }
+
+        const updateData = {
+            nominal_tagihan: manualNominal,
+            nominal_tagihan_manual: manualNominal,
+            is_manual_override: true,
+            manual_override_reason: reason,
+            manual_override_by: userId,
+            manual_override_at: new Date().toISOString(),
+            sisa_tagihan: sisaTagihan,
+            status: status,
+            billing_type: 'manual'
+        };
+
+        const result = await updateRecord('meteran_air_billing', billId, updateData, 'Meteran Air Billing');
+        return result;
+    } catch (error) {
+        console.error('Error setting manual override:', error);
+        return { success: false, message: error.message };
+    }
+}
+
+// Clear manual override (revert to automatic calculation)
+async function clearManualOverride(billId) {
+    try {
+        // Get current bill to recalculate from meter readings
+        const { data: bill, error: fetchError } = await supabase
+            .from('meteran_air_billing')
+            .select('meteran_periode_ini, meteran_periode_sebelumnya, tarif_per_kubik, total_pembayaran')
+            .eq('id', billId)
+            .single();
+
+        if (fetchError) throw fetchError;
+
+        // Need to get the applicable tariff for the period
+        const { data: periode, error: periodeError } = await supabase
+            .from('periode')
+            .select('tanggal_awal')
+            .eq('id', bill.periode_id)
+            .single();
+
+        let tarif = Number(bill.tarif_per_kubik) || 0;
+        
+        // If tarif is not stored (was null due to manual override), fetch from tarif_air
+        if (!tarif || tarif <= 0) {
+            const { data: tariffData, error: tariffError } = await supabase
+                .from('tarif_air')
+                .select('harga_per_kubik')
+                .eq('aktif', true)
+                .lte('tanggal_mulai_berlaku', periode?.tanggal_awal || new Date().toISOString().split('T')[0])
+                .order('tanggal_mulai_berlaku', { ascending: false })
+                .limit(1);
+
+            if (!tariffError && tariffData && tariffData.length > 0) {
+                tarif = Number(tariffData[0].harga_per_kubik) || 0;
+            }
+        }
+
+        const currentReading = Number(bill.meteran_periode_ini) || 0;
+        const previousReading = Number(bill.meteran_periode_sebelumnya) || 0;
+        const usage = Math.max(0, currentReading - previousReading);
+        const autoNominal = usage * tarif;
+        const totalPembayaran = Number(bill.total_pembayaran) || 0;
+        const sisaTagihan = Math.max(0, autoNominal - totalPembayaran);
+
+        let status = 'belum_bayar';
+        if (totalPembayaran > 0 && sisaTagihan <= 0) {
+            status = 'lunas';
+        } else if (totalPembayaran > 0) {
+            status = 'sebagian';
+        }
+
+        const updateData = {
+            nominal_tagihan: autoNominal,
+            nominal_tagihan_manual: null,
+            is_manual_override: false,
+            manual_override_reason: null,
+            manual_override_by: null,
+            manual_override_at: null,
+            pemakaian_m3: usage,
+            tarif_per_kubik: tarif,
+            sisa_tagihan: sisaTagihan,
+            status: status,
+            billing_type: 'automatic'
+        };
+
+        const result = await updateRecord('meteran_air_billing', billId, updateData, 'Meteran Air Billing');
+        return result;
+    } catch (error) {
+        console.error('Error clearing manual override:', error);
+        return { success: false, message: error.message };
+    }
+}
+
 export {
     loadMeteranAirBilling,
     generateMeteranAirBilling,
@@ -799,7 +1001,9 @@ export {
     getMeteranAirBillingForPeriod,
     getExistingMeteranAirByPeriod,
     confirmDeleteMeteranAirBilling,
-    getMostRecentPenghuniFromBilling
+    getMostRecentPenghuniFromBilling,
+    setManualOverride,
+    clearManualOverride
 };
 
 // Import UI-related functions dynamically

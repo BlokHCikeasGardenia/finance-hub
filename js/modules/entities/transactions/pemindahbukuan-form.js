@@ -9,6 +9,7 @@ import {
 import {
     addPemindahbukuan,
     updatePemindahbukuan,
+    deletePemindahbukuan,
     generateTransactionId,
     getRekeningOptions
 } from './pemindahbukuan-data.js';

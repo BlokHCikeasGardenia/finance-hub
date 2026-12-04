@@ -21,6 +21,14 @@ async function showAddForm(entity) {
                 <input type="text" class="form-control" id="agama" placeholder="Contoh: Islam, Kristen, dll">
             </div>
             <div class="mb-3">
+                <label for="jumlah_kk" class="form-label required-field">Jumlah KK:</label>
+                <input type="number" class="form-control" id="jumlah_kk" min="0" value="0" required>
+            </div>
+            <div class="mb-3">
+                <label for="jumlah_jiwa" class="form-label required-field">Jumlah Jiwa:</label>
+                <input type="number" class="form-control" id="jumlah_jiwa" min="0" value="0" required>
+            </div>
+            <div class="mb-3">
                 <label for="status" class="form-label">Status:</label>
                 <select class="form-select" id="status">
                     <option value="">Pilih Status</option>
@@ -77,6 +85,14 @@ async function editPenghuni(id) {
                     <input type="text" class="form-control" id="agama" value="${data.agama || ''}">
                 </div>
                 <div class="mb-3">
+                    <label for="jumlah_kk" class="form-label">Jumlah KK:</label>
+                    <input type="number" class="form-control" id="jumlah_kk" value="${data.jumlah_kk ?? 0}" min="0" required>
+                </div>
+                <div class="mb-3">
+                    <label for="jumlah_jiwa" class="form-label">Jumlah Jiwa:</label>
+                    <input type="number" class="form-control" id="jumlah_jiwa" value="${data.jumlah_jiwa ?? 0}" min="0" required>
+                </div>
+                <div class="mb-3">
                     <label for="status" class="form-label">Status:</label>
                     <select class="form-select" id="status">
                         <option value="">Pilih Status</option>
@@ -118,7 +134,9 @@ async function handleFormSubmit(entity, id) {
         nama_kepala_keluarga: document.getElementById('nama_kepala_keluarga').value,
         agama: document.getElementById('agama').value || null,
         status: document.getElementById('status').value || null,
-        kondisi_khusus: document.getElementById('kondisi_khusus').checked
+        kondisi_khusus: document.getElementById('kondisi_khusus').checked,
+        jumlah_kk: parseInt(document.getElementById('jumlah_kk').value, 10) || 0,
+        jumlah_jiwa: parseInt(document.getElementById('jumlah_jiwa').value, 10) || 0
     };
 
     let result;

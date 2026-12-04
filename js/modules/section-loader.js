@@ -55,6 +55,11 @@ async function loadSectionContent(sectionId) {
                             <button class="btn btn-primary" onclick="showAddHunianForm()">Tambah Hunian</button>
                         </div>
 
+                        <div id="hunian-totals" class="alert alert-info d-flex gap-4 mb-3">
+                            <span>Total KK: <strong id="hunian-total-kk">0</strong></span>
+                            <span>Total Jiwa: <strong id="hunian-total-jiwa">0</strong></span>
+                        </div>
+
                         <!-- Search and Filter Section -->
                         <div class="card mb-3">
                             <div class="card-body">

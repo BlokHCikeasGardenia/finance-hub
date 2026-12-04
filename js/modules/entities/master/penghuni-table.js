@@ -21,6 +21,8 @@ function renderPenghuniTable(data) {
                         <th>Nama Kepala Keluarga</th>
                         <th>Agama</th>
                         <th>Status</th>
+                        <th>Jumlah KK</th>
+                        <th>Jumlah Jiwa</th>
                         <th>Kondisi Khusus</th>
                         <th style="width: 180px;">Aksi</th>
                     </tr>
@@ -32,6 +34,8 @@ function renderPenghuniTable(data) {
                             <td>${item.nama_kepala_keluarga}</td>
                             <td>${item.agama || '-'}</td>
                             <td>${item.status || '-'}</td>
+                            <td>${item.jumlah_kk ?? '-'}</td>
+                            <td>${item.jumlah_jiwa ?? '-'}</td>
                             <td><span class="badge bg-${item.kondisi_khusus ? 'warning' : 'secondary'}">${item.kondisi_khusus ? 'Ya' : 'Tidak'}</span></td>
                             <td>
                                 <button onclick="editPenghuni('${item.id}')" class="btn btn-sm btn-outline-primary me-2">Edit</button>

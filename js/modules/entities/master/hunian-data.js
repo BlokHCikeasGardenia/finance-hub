@@ -33,7 +33,7 @@ async function loadHunian(refreshUI = true) {
             lorong_id,
             penghuni_saat_ini_id,
             lorong:lorong_id (nama_lorong),
-            penghuni_saat_ini:penghuni_saat_ini_id (nama_kepala_keluarga, kondisi_khusus)
+            penghuni_saat_ini:penghuni_saat_ini_id (nama_kepala_keluarga, kondisi_khusus, jumlah_kk, jumlah_jiwa)
         `;
 
         const { success, data } = await readRecords('hunian', {
@@ -130,6 +130,22 @@ async function getPenghuniOptions() {
     }
 }
 
+// Hitung total KK & jiwa hanya dari penghuni yang sedang menempati hunian.
+// Dedupe per penghuni_saat_ini_id agar aman meski data belum ternormalisasi
+// (1 penghuni menempati > 1 hunian tidak terhitung dobel).
+function getHunianTotals() {
+    const seen = new Set();
+    return hunianData.reduce((acc, h) => {
+        const pid = h.penghuni_saat_ini_id;
+        if (!pid || seen.has(pid)) return acc;
+        seen.add(pid);
+        return {
+            total_kk: acc.total_kk + (Number(h.penghuni_saat_ini?.jumlah_kk) || 0),
+            total_jiwa: acc.total_jiwa + (Number(h.penghuni_saat_ini?.jumlah_jiwa) || 0)
+        };
+    }, { total_kk: 0, total_jiwa: 0 });
+}
+
 // State management getters and setters
 function getHunianData() {
     return hunianData;
@@ -177,6 +193,7 @@ export {
     confirmDeleteHunian,
     getLorongData,
     getPenghuniOptions,
+    getHunianTotals,
     getHunianData,
     getHunianState,
     setHunianState,

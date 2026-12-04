@@ -436,6 +436,16 @@
   },
   {
     "section": "COLUMNS",
+    "table_name": "penghuni",
+    "detail": "jumlah_kk integer default(0)"
+  },
+  {
+    "section": "COLUMNS",
+    "table_name": "penghuni",
+    "detail": "jumlah_jiwa integer default(0)"
+  },
+  {
+    "section": "COLUMNS",
     "table_name": "subkategori",
     "detail": "id uuid default(uuid_generate_v4())"
   },

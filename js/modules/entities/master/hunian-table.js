@@ -3,6 +3,7 @@
 
 import { renderPagination } from '../../utils.js';
 import { applyHunianSorting } from './hunian-filters.js';
+import { getHunianTotals } from './hunian-data.js';
 
 // Table columns configuration - matching app_old.js structure
 const hunianTableColumns = [
@@ -11,6 +12,8 @@ const hunianTableColumns = [
     { key: 'status', label: 'Status', sortable: true, render: renderStatusBadge },
     { key: 'lorong.nama_lorong', label: 'Lorong', sortable: true },
     { key: 'penghuni_saat_ini.nama_kepala_keluarga', label: 'Penghuni/Pemilik Saat Ini', sortable: true },
+    { key: 'penghuni_saat_ini.jumlah_kk', label: 'Jumlah KK', sortable: true },
+    { key: 'penghuni_saat_ini.jumlah_jiwa', label: 'Jumlah Jiwa', sortable: true },
     { key: 'pelanggan_air', label: 'Pelanggan Air', sortable: true, render: renderAirBadge },
     { key: 'penghuni_saat_ini.kondisi_khusus', label: 'Kondisi Khusus', sortable: true, render: renderKondisiBadge }
 ];
@@ -48,6 +51,18 @@ function displayHunianTable(data, pagination) {
 
     // Attach sort listeners
     attachHunianSortListeners();
+
+    // Render kartu total KK & jiwa
+    renderHunianTotals();
+}
+
+// Render kartu total KK & jiwa (hanya penghuni yang menempati hunian)
+function renderHunianTotals() {
+    const totals = getHunianTotals();
+    const kkEl = document.getElementById('hunian-total-kk');
+    const jiwaEl = document.getElementById('hunian-total-jiwa');
+    if (kkEl) kkEl.textContent = totals.total_kk;
+    if (jiwaEl) jiwaEl.textContent = totals.total_jiwa;
 }
 
 // Create HTML for hunian table

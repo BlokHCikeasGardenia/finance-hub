@@ -1969,6 +1969,8 @@
         { key: 'status', label: 'Status', sortable: true, render: renderStatusBadge },
         { key: 'lorong.nama_lorong', label: 'Lorong', sortable: true },
         { key: 'penghuni_saat_ini.nama_kepala_keluarga', label: 'Penghuni/Pemilik Saat Ini', sortable: true },
+        { key: 'penghuni_saat_ini.jumlah_kk', label: 'Jumlah KK', sortable: true },
+        { key: 'penghuni_saat_ini.jumlah_jiwa', label: 'Jumlah Jiwa', sortable: true },
         { key: 'pelanggan_air', label: 'Pelanggan Air', sortable: true, render: renderAirBadge },
         { key: 'penghuni_saat_ini.kondisi_khusus', label: 'Kondisi Khusus', sortable: true, render: renderKondisiBadge }
     ];
@@ -2006,6 +2008,18 @@
 
         // Attach sort listeners
         attachHunianSortListeners();
+
+        // Render kartu total KK & jiwa
+        renderHunianTotals();
+    }
+
+    // Render kartu total KK & jiwa (hanya penghuni yang menempati hunian)
+    function renderHunianTotals() {
+        const totals = getHunianTotals();
+        const kkEl = document.getElementById('hunian-total-kk');
+        const jiwaEl = document.getElementById('hunian-total-jiwa');
+        if (kkEl) kkEl.textContent = totals.total_kk;
+        if (jiwaEl) jiwaEl.textContent = totals.total_jiwa;
     }
 
     // Create HTML for hunian table
@@ -2339,7 +2353,7 @@
             lorong_id,
             penghuni_saat_ini_id,
             lorong:lorong_id (nama_lorong),
-            penghuni_saat_ini:penghuni_saat_ini_id (nama_kepala_keluarga, kondisi_khusus)
+            penghuni_saat_ini:penghuni_saat_ini_id (nama_kepala_keluarga, kondisi_khusus, jumlah_kk, jumlah_jiwa)
         `;
 
             const { success, data } = await readRecords('hunian', {
@@ -2434,6 +2448,22 @@
             console.error('Error loading penghuni data:', error);
             return [{ value: "", text: "Tidak ada penghuni" }];
         }
+    }
+
+    // Hitung total KK & jiwa hanya dari penghuni yang sedang menempati hunian.
+    // Dedupe per penghuni_saat_ini_id agar aman meski data belum ternormalisasi
+    // (1 penghuni menempati > 1 hunian tidak terhitung dobel).
+    function getHunianTotals() {
+        const seen = new Set();
+        return hunianData.reduce((acc, h) => {
+            const pid = h.penghuni_saat_ini_id;
+            if (!pid || seen.has(pid)) return acc;
+            seen.add(pid);
+            return {
+                total_kk: acc.total_kk + (Number(h.penghuni_saat_ini?.jumlah_kk) || 0),
+                total_jiwa: acc.total_jiwa + (Number(h.penghuni_saat_ini?.jumlah_jiwa) || 0)
+            };
+        }, { total_kk: 0, total_jiwa: 0 });
     }
 
     function getHunianState$1() {
@@ -2894,6 +2924,8 @@
                         <th>Nama Kepala Keluarga</th>
                         <th>Agama</th>
                         <th>Status</th>
+                        <th>Jumlah KK</th>
+                        <th>Jumlah Jiwa</th>
                         <th>Kondisi Khusus</th>
                         <th style="width: 180px;">Aksi</th>
                     </tr>
@@ -2905,6 +2937,8 @@
                             <td>${item.nama_kepala_keluarga}</td>
                             <td>${item.agama || '-'}</td>
                             <td>${item.status || '-'}</td>
+                            <td>${item.jumlah_kk ?? '-'}</td>
+                            <td>${item.jumlah_jiwa ?? '-'}</td>
                             <td><span class="badge bg-${item.kondisi_khusus ? 'warning' : 'secondary'}">${item.kondisi_khusus ? 'Ya' : 'Tidak'}</span></td>
                             <td>
                                 <button onclick="editPenghuni('${item.id}')" class="btn btn-sm btn-outline-primary me-2">Edit</button>
@@ -3107,6 +3141,14 @@
                 <input type="text" class="form-control" id="agama" placeholder="Contoh: Islam, Kristen, dll">
             </div>
             <div class="mb-3">
+                <label for="jumlah_kk" class="form-label required-field">Jumlah KK:</label>
+                <input type="number" class="form-control" id="jumlah_kk" min="0" value="0" required>
+            </div>
+            <div class="mb-3">
+                <label for="jumlah_jiwa" class="form-label required-field">Jumlah Jiwa:</label>
+                <input type="number" class="form-control" id="jumlah_jiwa" min="0" value="0" required>
+            </div>
+            <div class="mb-3">
                 <label for="status" class="form-label">Status:</label>
                 <select class="form-select" id="status">
                     <option value="">Pilih Status</option>
@@ -3163,6 +3205,14 @@
                     <input type="text" class="form-control" id="agama" value="${data.agama || ''}">
                 </div>
                 <div class="mb-3">
+                    <label for="jumlah_kk" class="form-label">Jumlah KK:</label>
+                    <input type="number" class="form-control" id="jumlah_kk" value="${data.jumlah_kk ?? 0}" min="0" required>
+                </div>
+                <div class="mb-3">
+                    <label for="jumlah_jiwa" class="form-label">Jumlah Jiwa:</label>
+                    <input type="number" class="form-control" id="jumlah_jiwa" value="${data.jumlah_jiwa ?? 0}" min="0" required>
+                </div>
+                <div class="mb-3">
                     <label for="status" class="form-label">Status:</label>
                     <select class="form-select" id="status">
                         <option value="">Pilih Status</option>
@@ -3204,7 +3254,9 @@
             nama_kepala_keluarga: document.getElementById('nama_kepala_keluarga').value,
             agama: document.getElementById('agama').value || null,
             status: document.getElementById('status').value || null,
-            kondisi_khusus: document.getElementById('kondisi_khusus').checked
+            kondisi_khusus: document.getElementById('kondisi_khusus').checked,
+            jumlah_kk: parseInt(document.getElementById('jumlah_kk').value, 10) || 0,
+            jumlah_jiwa: parseInt(document.getElementById('jumlah_jiwa').value, 10) || 0
         };
 
         let result;
@@ -12269,6 +12321,10 @@
 
     async function updatePemindahbukuan(id, formData) {
         return await updateRecord('pemindahbukuan', id, formData, 'Pemindahbukuan');
+    }
+
+    async function deletePemindahbukuan(id) {
+        return await deleteRecord('pemindahbukuan', id, 'Pemindahbukuan');
     }
 
     // Get rekening options for form selects
@@ -30526,6 +30582,11 @@
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h2>Master Data Hunian</h2>
                             <button class="btn btn-primary" onclick="showAddHunianForm()">Tambah Hunian</button>
+                        </div>
+
+                        <div id="hunian-totals" class="alert alert-info d-flex gap-4 mb-3">
+                            <span>Total KK: <strong id="hunian-total-kk">0</strong></span>
+                            <span>Total Jiwa: <strong id="hunian-total-jiwa">0</strong></span>
                         </div>
 
                         <!-- Search and Filter Section -->

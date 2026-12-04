@@ -19,7 +19,9 @@ CREATE TABLE penghuni (
     nama_kepala_keluarga VARCHAR(100) NOT NULL,
     agama VARCHAR(50),
     status VARCHAR(20) CHECK (status IN ('pemilik', 'pengontrak', 'lainnya')),
-    kondisi_khusus BOOLEAN DEFAULT FALSE
+    kondisi_khusus BOOLEAN DEFAULT FALSE,
+    jumlah_kk INTEGER NOT NULL DEFAULT 0 CHECK (jumlah_kk >= 0),
+    jumlah_jiwa INTEGER NOT NULL DEFAULT 0 CHECK (jumlah_jiwa >= 0)
 );
 
 CREATE TABLE hunian (

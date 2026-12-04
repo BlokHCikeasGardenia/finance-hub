@@ -215,19 +215,20 @@ Nilai kosong (rumah kosong / belum ada penghuni) otomatis tampil `-` karena
 ### 3.7 Fitur Perhitungan Total KK/Jiwa
 
 **Tujuan:** menampilkan ringkasan jumlah KK dan jiwa di **Master Data Hunian**, yang
-hanya menghitung penghuni yang **sedang menempati** hunian. Penghuni yang sudah pindah
-(tidak lagi menjadi `penghuni_saat_ini` hunian mana pun) tidak ikut terhitung.
+hanya menghitung hunian berstatus **`berpenghuni`**. Hunian berstatus `kosong` dan
+penghuni yang sudah pindah tidak ikut terhitung.
 
-**a. `hunian-data.js`** — tambah helper agregasi dengan dedupe per
+**a. `hunian-data.js`** — tambah helper agregasi dengan filter status + dedupe per
 `penghuni_saat_ini_id` (aman meski data existing belum ternormalisasi 1:1):
 
 ```js
-// Hitung total KK & jiwa hanya dari penghuni yang sedang menempati hunian.
+// Hitung total KK & jiwa hanya dari hunian berstatus 'berpenghuni'.
 // Dedupe per penghuni_saat_ini_id agar 1 penghuni yang menempati > 1 hunian
 // tidak terhitung dobel.
 function getHunianTotals() {
     const seen = new Set();
     return hunianData.reduce((acc, h) => {
+        if (h.status !== 'berpenghuni') return acc;
         const pid = h.penghuni_saat_ini_id;
         if (!pid || seen.has(pid)) return acc;
         seen.add(pid);
@@ -310,7 +311,8 @@ tersebut. Di luar lingkup inti permintaan.
 | 8 | Buka section hunian dengan 3 rumah berpenghuni (KK 1/2/1, Jiwa 3/4/2) | Kartu total menampilkan Total KK=4 dan Total Jiwa=9 |
 | 9 | Tambah/edit/hapus hunian lalu lihat kartu total | Total terupdate otomatis tanpa reload manual |
 | 10 | Penghuni yang sudah pindah (tidak menempati hunian mana pun) | Tidak ikut terhitung pada kartu total |
-| 11 | 1 penghuni menempati 2 hunian (data belum ternormalisasi) | Tetap terhitung 1x (dedupe per `penghuni_saat_ini_id`) |
+| 11 | Hunian berstatus `kosong` (meski `penghuni_saat_ini_id` masih terisi) | Tidak ikut terhitung pada kartu total |
+| 12 | 1 penghuni menempati 2 hunian (data belum ternormalisasi) | Tetap terhitung 1x (dedupe per `penghuni_saat_ini_id`) |
 
 ---
 
@@ -321,8 +323,8 @@ tersebut. Di luar lingkup inti permintaan.
   per rumah (mis. penghuni yang sama tinggal di 2 rumah), baru diperlukan kolom di `hunian`.
 - **Normalisasi data existing**: data lama akan dirapikan menjadi 1 penghuni : maksimal
   1 hunian (lihat pembahasan kasus dobel-hitung). Kartu total dihitung dari sisi hunian
-  dengan dedupe per `penghuni_saat_ini_id`, sehingga tetap aman meski normalisasi belum
-  dijalankan.
+  dengan filter status `berpenghuni` + dedupe per `penghuni_saat_ini_id`, sehingga tetap
+  aman meski normalisasi belum dijalankan.
 - **Default 0/0** dipilih agar data lama tidak menimbulkan nilai kosong.
 - **Temuan di luar lingkup**: `penghuni-filters.js` baris ~78 memfilter
   `item.pelanggan_air` pada data `penghuni`, padahal kolom `pelanggan_air` berada di tabel

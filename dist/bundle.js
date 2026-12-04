@@ -2450,12 +2450,13 @@
         }
     }
 
-    // Hitung total KK & jiwa hanya dari penghuni yang sedang menempati hunian.
-    // Dedupe per penghuni_saat_ini_id agar aman meski data belum ternormalisasi
-    // (1 penghuni menempati > 1 hunian tidak terhitung dobel).
+    // Hitung total KK & jiwa hanya dari hunian berstatus 'berpenghuni'.
+    // Dedupe per penghuni_saat_ini_id agar 1 penghuni yang menempati > 1 hunian
+    // tidak terhitung dobel.
     function getHunianTotals() {
         const seen = new Set();
         return hunianData.reduce((acc, h) => {
+            if (h.status !== 'berpenghuni') return acc;
             const pid = h.penghuni_saat_ini_id;
             if (!pid || seen.has(pid)) return acc;
             seen.add(pid);

@@ -2,7 +2,41 @@
 // Financial summary reports by category
 
 import { supabase } from '../../config.js';
-import { showToast, formatCurrency } from '../../utils.js';
+import { showToast, formatCurrency, loadDataInChunks } from '../../utils.js';
+import { calculateDetailedKategoriSaldo } from '../../utils/balance-calculations.js';
+
+// Ekstrak tahun dari nama periode, mis. "Jan 2026" -> 2026, "Jan '26" -> 2026
+function parsePeriodYear(namaPeriode) {
+    const match4Digit = namaPeriode.match(/(\d{4})/);
+    if (match4Digit) return parseInt(match4Digit[1], 10);
+
+    const match2Digit = namaPeriode.match(/'(\d{2})/);
+    if (match2Digit) return parseInt('20' + match2Digit[1], 10);
+
+    return null;
+}
+
+// Rentang tanggal [awal, akhir] dari daftar periode (null bila kosong)
+function getPeriodDateRange(periods) {
+    if (!periods || periods.length === 0) return null;
+
+    let start = periods[0].tanggal_awal;
+    let end = periods[0].tanggal_akhir;
+    for (const p of periods) {
+        if (p.tanggal_awal < start) start = p.tanggal_awal;
+        if (p.tanggal_akhir > end) end = p.tanggal_akhir;
+    }
+
+    return { start: String(start).slice(0, 10), end: String(end).slice(0, 10) };
+}
+
+// Jumlah nominal transaksi dengan tanggal dalam [start, end] (inklusif, format YYYY-MM-DD)
+function sumNominalInRange(rows, start, end) {
+    return rows.reduce((sum, r) => {
+        const d = String(r.tanggal || '').slice(0, 10);
+        return (d >= start && d <= end) ? sum + (r.nominal || 0) : sum;
+    }, 0);
+}
 
 // Load Ringkasan View
 async function loadViewRingkasan(selectedYear = null) {
@@ -32,13 +66,13 @@ async function loadViewRingkasan(selectedYear = null) {
             // Cari tahun dalam format 4 digit (2026) atau 2 digit ('26)
             const match4Digit = p.nama_periode.match(/(\d{4})/);
             const match2Digit = p.nama_periode.match(/'(\d{2})/);
-            
+
             if (match4Digit) {
                 return match4Digit[1];
             } else if (match2Digit) {
                 return '20' + match2Digit[1]; // Konversi 2 digit ke 4 digit dengan awalan 20
             }
-            
+
             return null;
         }).filter(year => year !== null))].sort((a, b) => b - a);
 
@@ -55,7 +89,7 @@ async function loadViewRingkasan(selectedYear = null) {
         if (activePeriod) {
             const yearMatch4 = activePeriod.nama_periode.match(/(\d{4})/);
             const yearMatch2 = activePeriod.nama_periode.match(/'(\d{2})/);
-            
+
             if (yearMatch4) {
                 defaultYear = yearMatch4[1];
             } else if (yearMatch2) {
@@ -82,7 +116,7 @@ async function loadViewRingkasan(selectedYear = null) {
                 // Cari tahun dalam format 4 digit (2026) atau 2 digit ('26)
                 const yearMatch4 = p.nama_periode.match(/(\d{4})/);
                 const yearMatch2 = p.nama_periode.match(/'(\d{2})/);
-                
+
                 let periodYear;
                 if (yearMatch4) {
                     periodYear = yearMatch4[1];
@@ -91,7 +125,7 @@ async function loadViewRingkasan(selectedYear = null) {
                 } else {
                     return false; // Skip jika tidak ada tahun yang ditemukan
                 }
-                
+
                 return periodYear === selectedYear;
             });
         }
@@ -106,159 +140,78 @@ async function loadViewRingkasan(selectedYear = null) {
         // Calculate current balance for each category
         const ringkasanData = [];
 
-        for (const kategori of kategoriData || []) {
-            let saldoAwalTahunIni = kategori.saldo_awal || 0;
-            let totalPemasukan = 0;
-            let totalPengeluaran = 0;
-
-            if (selectedYear === 'all') {
-                // Original logic: all transactions
-                const { data: pemasukanData, error: pemasukanError } = await supabase
-                    .from('pemasukan')
-                    .select('nominal')
-                    .range(0, 999999)
-                    .eq('kategori_id', kategori.id);
-
-                if (pemasukanError) {
-                    console.error('Error fetching pemasukan for category:', pemasukanError);
-                    continue;
-                }
-
-                totalPemasukan = pemasukanData.reduce((sum, item) => sum + (item.nominal || 0), 0);
-
-                const { data: pengeluaranData, error: pengeluaranError } = await supabase
-                    .from('pengeluaran')
-                    .select('nominal')
-                    .range(0, 999999)
-                    .eq('kategori_id', kategori.id);
-
-                if (pengeluaranError) {
-                    console.error('Error fetching pengeluaran for category:', pengeluaranError);
-                    continue;
-                }
-
-                totalPengeluaran = pengeluaranData.reduce((sum, item) => sum + (item.nominal || 0), 0);
-            } else {
-                // Year-specific logic
-                // Calculate saldo awal tahun ini as: kategori.saldo_awal + cumulative transactions until end of previous year
-                const targetYear = parseInt(selectedYear);
-                const periodsUntilPreviousYear = allPeriods.filter(p => {
-                    // Cari tahun dalam format 4 digit (2026) atau 2 digit ('26)
-                    const yearMatch4 = p.nama_periode.match(/(\d{4})/);
-                    const yearMatch2 = p.nama_periode.match(/'(\d{2})/);
-                    
-                    let periodYear;
-                    if (yearMatch4) {
-                        periodYear = parseInt(yearMatch4[1]);
-                    } else if (yearMatch2) {
-                        periodYear = parseInt('20' + yearMatch2[1]);
-                    } else {
-                        return false; // Skip jika tidak ada tahun yang ditemukan
-                    }
-                    
-                    return periodYear < targetYear;
+        if (selectedYear === 'all') {
+            // Sumber tunggal: perhitungan detail kumulatif (sama dengan tabel Detail Saldo per Kategori)
+            const detailed = await calculateDetailedKategoriSaldo();
+            for (const item of detailed) {
+                ringkasanData.push({
+                    nama_kategori: item.nama_kategori,
+                    saldo_awal: item.saldo_awal,
+                    total_pemasukan: item.total_pemasukan,
+                    total_pengeluaran: item.total_pengeluaran,
+                    saldo_saat_ini: item.saldo_akhir,
+                    keterangan: item.keterangan || '-'
                 });
-
-                // Calculate cumulative transactions until end of previous year
-                let cumulativePemasukanUntilPrevious = 0;
-                let cumulativePengeluaranUntilPrevious = 0;
-
-                if (periodsUntilPreviousYear.length > 0) {
-                    // Get earliest and latest dates for previous periods
-                    const sortedPeriods = periodsUntilPreviousYear.sort((a, b) =>
-                        new Date(a.tanggal_awal) - new Date(b.tanggal_awal)
-                    );
-                    const earliestDate = sortedPeriods[0].tanggal_awal;
-                    const latestDate = sortedPeriods[sortedPeriods.length - 1].tanggal_akhir;
-
-                    const { data: pemasukanUntilPrevious, error: pemasukanPrevError } = await supabase
-                        .from('pemasukan')
-                        .select('nominal')
-                        .range(0, 999999)
-                        .eq('kategori_id', kategori.id)
-                        .gte('tanggal', earliestDate)
-                        .lte('tanggal', latestDate);
-
-                    if (pemasukanPrevError) {
-                        console.error('Error fetching pemasukan until previous year:', pemasukanPrevError);
-                        continue;
-                    }
-
-                    cumulativePemasukanUntilPrevious = pemasukanUntilPrevious.reduce((sum, item) => sum + (item.nominal || 0), 0);
-
-                    const { data: pengeluaranUntilPrevious, error: pengeluaranPrevError } = await supabase
-                        .from('pengeluaran')
-                        .select('nominal')
-                        .range(0, 999999)
-                        .eq('kategori_id', kategori.id)
-                        .gte('tanggal', earliestDate)
-                        .lte('tanggal', latestDate);
-
-                    if (pengeluaranPrevError) {
-                        console.error('Error fetching pengeluaran until previous year:', pengeluaranPrevError);
-                        continue;
-                    }
-
-                    cumulativePengeluaranUntilPrevious = pengeluaranUntilPrevious.reduce((sum, item) => sum + (item.nominal || 0), 0);
-
-                    // Saldo awal tahun ini = saldo sistem + kumulatif sampai akhir tahun sebelumnya
-                    saldoAwalTahunIni = kategori.saldo_awal + cumulativePemasukanUntilPrevious - cumulativePengeluaranUntilPrevious;
-                } else {
-                    // No periods before selected year, use original saldo_awal from kategori_saldo
-                    saldoAwalTahunIni = kategori.saldo_awal || 0;
-                }
-
-                // Get transactions only for the selected year periods
-                if (periodsToFilter.length > 0) {
-                    const sortedPeriods = periodsToFilter.sort((a, b) =>
-                        new Date(a.tanggal_awal) - new Date(b.tanggal_awal)
-                    );
-                    const yearStartDate = sortedPeriods[0].tanggal_awal;
-                    const yearEndDate = sortedPeriods[sortedPeriods.length - 1].tanggal_akhir;
-
-                     const { data: pemasukanYearData, error: pemasukanYearError } = await supabase
-                        .from('pemasukan')
-                        .select('nominal')
-                        .range(0, 999999)
-                        .eq('kategori_id', kategori.id)
-                        .gte('tanggal', yearStartDate)
-                        .lte('tanggal', yearEndDate);
-
-                    if (pemasukanYearError) {
-                        console.error('Error fetching pemasukan for year:', pemasukanYearError);
-                        continue;
-                    }
-
-                    totalPemasukan = pemasukanYearData.reduce((sum, item) => sum + (item.nominal || 0), 0);
-
-                     const { data: pengeluaranYearData, error: pengeluaranYearError } = await supabase
-                        .from('pengeluaran')
-                        .select('nominal')
-                        .range(0, 999999)
-                        .eq('kategori_id', kategori.id)
-                        .gte('tanggal', yearStartDate)
-                        .lte('tanggal', yearEndDate);
-
-                    if (pengeluaranYearError) {
-                        console.error('Error fetching pengeluaran for year:', pengeluaranYearError);
-                        continue;
-                    }
-
-                    totalPengeluaran = pengeluaranYearData.reduce((sum, item) => sum + (item.nominal || 0), 0);
-                }
             }
+        } else {
+            // Mode per tahun: muat semua transaksi sekali via chunked loading
+            // (hindari batas 1000 baris per query), lalu filter per kategori di memori.
+            const kategoriIds = (kategoriData || []).map(k => k.id);
 
-            // Calculate current balance (saldo akhir tahun ini)
-            const saldoAkhirTahunIni = saldoAwalTahunIni + totalPemasukan - totalPengeluaran;
+            const [allPemasukan, allPengeluaran] = await Promise.all([
+                loadDataInChunks('pemasukan', { select: 'kategori_id, nominal, tanggal', orderBy: 'id', filters: { kategori_id: kategoriIds } }),
+                loadDataInChunks('pengeluaran', { select: 'kategori_id, nominal, tanggal', orderBy: 'id', filters: { kategori_id: kategoriIds } })
+            ]);
 
-            ringkasanData.push({
-                nama_kategori: kategori.nama_kategori,
-                saldo_awal: saldoAwalTahunIni,  // Kolom "Saldo Awal" = saldo awal tahun ini
-                total_pemasukan: totalPemasukan,
-                total_pengeluaran: totalPengeluaran,
-                saldo_saat_ini: saldoAkhirTahunIni,  // Kolom "Saldo Saat Ini" = saldo akhir tahun ini
-                keterangan: kategori.keterangan || '-'
+            const pemasukanByKategori = {};
+            const pengeluaranByKategori = {};
+            (allPemasukan || []).forEach(item => {
+                if (!pemasukanByKategori[item.kategori_id]) pemasukanByKategori[item.kategori_id] = [];
+                pemasukanByKategori[item.kategori_id].push(item);
             });
+            (allPengeluaran || []).forEach(item => {
+                if (!pengeluaranByKategori[item.kategori_id]) pengeluaranByKategori[item.kategori_id] = [];
+                pengeluaranByKategori[item.kategori_id].push(item);
+            });
+
+            const targetYear = parseInt(selectedYear, 10);
+
+            // Saldo awal tahun terpilih = saldo sistem + kumulatif tahun-tahun sebelumnya
+            const periodsUntilPreviousYear = allPeriods.filter(p => {
+                const y = parsePeriodYear(p.nama_periode);
+                return y !== null && y < targetYear;
+            });
+            const prevRange = getPeriodDateRange(periodsUntilPreviousYear);
+
+            // Transaksi hanya dalam rentang periode tahun terpilih
+            const yearRange = getPeriodDateRange(periodsToFilter);
+
+            for (const kategori of kategoriData || []) {
+                const pemasukanRows = pemasukanByKategori[kategori.id] || [];
+                const pengeluaranRows = pengeluaranByKategori[kategori.id] || [];
+
+                let saldoAwalTahunIni = kategori.saldo_awal || 0;
+                if (prevRange) {
+                    saldoAwalTahunIni += sumNominalInRange(pemasukanRows, prevRange.start, prevRange.end)
+                                        - sumNominalInRange(pengeluaranRows, prevRange.start, prevRange.end);
+                }
+
+                let totalPemasukan = 0;
+                let totalPengeluaran = 0;
+                if (yearRange) {
+                    totalPemasukan = sumNominalInRange(pemasukanRows, yearRange.start, yearRange.end);
+                    totalPengeluaran = sumNominalInRange(pengeluaranRows, yearRange.start, yearRange.end);
+                }
+
+                ringkasanData.push({
+                    nama_kategori: kategori.nama_kategori,
+                    saldo_awal: saldoAwalTahunIni,  // Kolom "Saldo Awal" = saldo awal tahun ini
+                    total_pemasukan: totalPemasukan,
+                    total_pengeluaran: totalPengeluaran,
+                    saldo_saat_ini: saldoAwalTahunIni + totalPemasukan - totalPengeluaran,  // Kolom "Saldo Saat Ini" = saldo akhir tahun ini
+                    keterangan: kategori.keterangan || '-'
+                });
+            }
         }
 
         // Sort data by custom order: IPL, Air, Aula, Lainnya

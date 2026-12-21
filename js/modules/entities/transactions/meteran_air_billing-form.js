@@ -533,7 +533,7 @@ async function handleMeteranAirBillingFormSubmit() {
 
         // Validate manual override fields
         if (formData.manual_override) {
-            if (!formData.manual_nominal || formData.manual_nominal < 0) {
+            if (formData.manual_nominal < 0) {
                 showMeteranAirBillingFormError('Nominal tagihan manual harus diisi dan minimal 0');
                 return;
             }

@@ -411,10 +411,11 @@ function updateTotalPreview() {
         const isManualOverride = overrideCheckbox && overrideCheckbox.checked;
 
         if (isManualOverride) {
-            // Manual override - use manual nominal
+            // Manual override - use manual nominal (0 is allowed, empty is not)
             const manualNominalInput = document.querySelector(`.bulk-manual-nominal[data-hunian-id="${hunianId}"]`);
-            const manualNominal = parseFloat(manualNominalInput?.value) || 0;
-            if (manualNominal > 0) {
+            const manualNominalRaw = manualNominalInput?.value?.trim() ?? '';
+            const manualNominal = manualNominalRaw === '' ? 0 : (parseFloat(manualNominalRaw) || 0);
+            if (manualNominalRaw !== '' && manualNominal >= 0) {
                 totalBilling += manualNominal;
                 validReadings++;
                 manualOverrideCount++;
@@ -486,9 +487,11 @@ async function generateTagihanAirForCurrentPeriode() {
                 if (isManualOverride) {
                     const manualNominalInput = document.querySelector(`.bulk-manual-nominal[data-hunian-id="${hunianId}"]`);
                     const manualReasonInput = document.querySelector(`.bulk-manual-reason[data-hunian-id="${hunianId}"]`);
+                    const manualNominalRaw = manualNominalInput?.value?.trim() ?? '';
                     billItem.manualOverride = true;
-                    billItem.manualNominal = parseFloat(manualNominalInput?.value) || 0;
+                    billItem.manualNominal = manualNominalRaw === '' ? 0 : (parseFloat(manualNominalRaw) || 0);
                     billItem.manualReason = manualReasonInput?.value?.trim() || '';
+                    billItem.manualNominalMissing = manualNominalRaw === '';
                 }
 
                 billingData.push(billItem);
@@ -503,7 +506,9 @@ async function generateTagihanAirForCurrentPeriode() {
     }
 
     // Validate manual override entries
-    const invalidOverrides = billingData.filter(b => b.manualOverride && (!b.manualNominal || b.manualNominal < 0 || !b.manualReason));
+    const invalidOverrides = billingData.filter(b =>
+        b.manualOverride && (b.manualNominalMissing || b.manualNominal < 0 || !b.manualReason)
+    );
     if (invalidOverrides.length > 0) {
         showToast('Nominal manual dan alasan harus diisi untuk override manual', 'warning');
         return;
